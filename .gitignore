@@ -24,3 +24,7 @@ Thumbs.db
 
 # Windows Zone.Identifier files
 *:Zone.Identifier
+
+# Local releases folder (for JAR uploads)
+releases/*
+!releases/.gitkeep
