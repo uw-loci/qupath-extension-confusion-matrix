@@ -1,0 +1,1626 @@
+package qupath.ext.confusionmatrix.ui;
+
+import javafx.application.Platform;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.concurrent.Task;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Cursor;
+import javafx.scene.Scene;
+import javafx.scene.canvas.Canvas;
+import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.control.*;
+import javafx.scene.control.SplitPane;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.layout.*;
+import javafx.scene.paint.Color;
+import javafx.scene.text.Font;
+import javafx.scene.text.FontWeight;
+import javafx.scene.text.TextAlignment;
+import javafx.stage.FileChooser;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import qupath.ext.confusionmatrix.analysis.ImageAnalysisResult;
+import qupath.ext.confusionmatrix.analysis.MultiClassAnalyzer;
+import qupath.ext.confusionmatrix.analysis.ProjectAnalysisResult;
+import qupath.ext.confusionmatrix.core.ClassDiscovery;
+import qupath.ext.confusionmatrix.core.MultiClassConfusionMatrix;
+import qupath.ext.confusionmatrix.core.OutlierDetector;
+import qupath.ext.confusionmatrix.core.ProjectClassDiscovery;
+import qupath.ext.confusionmatrix.export.ProjectCSVExporter;
+import qupath.ext.confusionmatrix.preferences.CMPreferences;
+import qupath.lib.gui.QuPathGUI;
+import qupath.lib.gui.prefs.PathPrefs;
+import qupath.lib.gui.viewer.QuPathViewer;
+import qupath.lib.images.ImageData;
+import qupath.lib.objects.PathObject;
+import qupath.lib.objects.hierarchy.PathObjectHierarchy;
+import qupath.lib.projects.Project;
+import qupath.lib.projects.ProjectImageEntry;
+
+import java.awt.Desktop;
+import java.awt.Shape;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.net.URI;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/**
+ * Dialog for project-wide confusion matrix analysis.
+ * <p>
+ * Analyzes multiple images in a project and provides:
+ * <ul>
+ *   <li>Aggregated confusion matrix across selected images</li>
+ *   <li>Per-image metrics with outlier detection</li>
+ *   <li>View switching between aggregated and individual images</li>
+ *   <li>Interactive breakdown popup showing per-image contributions</li>
+ * </ul>
+ * <p>
+ * Note: Result caching is not currently implemented but would be beneficial
+ * for large projects to avoid re-analyzing unchanged images on refresh.
+ * A future enhancement could cache per-image results and invalidate them
+ * when image annotations are modified.
+ *
+ * @author Michael Nelson
+ * @author Kristin Gallik
+ */
+public class ProjectConfusionMatrixDialog {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectConfusionMatrixDialog.class);
+
+    // Layout constants
+    private static final double CELL_SIZE = 70.0;
+    private static final double HEADER_SIZE = 140.0;
+    private static final double TOP_HEADER_SIZE = 120.0;
+    private static final double MIN_CANVAS_SIZE = 400.0;
+    private static final int MAX_CHARS_PER_LINE = 12;
+    private static final int MAX_LINES = 3;
+
+    // State
+    private final QuPathGUI qupath;
+    private final Project<?> project;
+    private ProjectClassDiscovery classDiscovery;
+    private ProjectAnalysisResult projectResult;
+    private List<String> selectedClasses = new ArrayList<>();
+    private Set<String> selectedOutlierMetrics = new HashSet<>();
+    private OutlierDetector.Method outlierMethod = OutlierDetector.Method.ZSCORE_2;
+    private int[] hoveredCell = null;
+    private boolean showAggregated = true;
+    private ImageAnalysisResult selectedImageResult = null;
+
+    // Cell navigation state
+    private int[] lastClickedPosition = null; // [actualIndex, predictedIndex]
+    private List<PathObject> lastCellList = null;
+    private int currentCellIndex = 0;
+
+    // UI components
+    private Stage stage;
+    private Canvas matrixCanvas;
+    private VBox imageSelectionBox;
+    private VBox classSelectionBox;
+    private VBox metricsBox;
+    private VBox perImageSummaryBox;
+    private Label statusLabel;
+    private ProgressBar progressBar;
+    private CheckBox splitClassesCheckBox;
+    private CheckBox allDetectionsCheckBox;
+    private CheckBox verboseLoggingCheckBox;
+    private ComboBox<String> viewModeCombo;
+    private ComboBox<OutlierDetector.Method> outlierMethodCombo;
+    private Map<ProjectImageEntry<?>, CheckBox> imageCheckboxes = new LinkedHashMap<>();
+    private Map<String, CheckBox> outlierMetricCheckboxes = new LinkedHashMap<>();
+
+    /**
+     * Shows the project confusion matrix dialog.
+     *
+     * @param qupath the QuPath instance
+     */
+    public static void showDialog(QuPathGUI qupath) {
+        Project<?> project = qupath.getProject();
+        if (project == null) {
+            showWarning("No project is currently open. Please open a project first.");
+            return;
+        }
+
+        List<ProjectImageEntry<?>> entries = new ArrayList<>(project.getImageList());
+        if (entries.isEmpty()) {
+            showWarning("The project contains no images.");
+            return;
+        }
+
+        new ProjectConfusionMatrixDialog(qupath, project).show();
+    }
+
+    private ProjectConfusionMatrixDialog(QuPathGUI qupath, Project<?> project) {
+        this.qupath = qupath;
+        this.project = project;
+
+        // Default outlier metrics
+        selectedOutlierMetrics.add("accuracy");
+        selectedOutlierMetrics.add("f1");
+    }
+
+    // Minimum widths for resizable panels
+    private static final double MIN_LEFT_WIDTH = 250.0;
+    private static final double MIN_CENTER_WIDTH = 300.0;
+    private static final double MIN_RIGHT_WIDTH = 250.0;
+
+    private void show() {
+        stage = new Stage();
+        stage.initModality(Modality.NONE);
+        stage.setTitle("Project Confusion Matrix Analysis");
+
+        BorderPane root = new BorderPane();
+        root.setPadding(new Insets(10));
+
+        // Left panel: image selection and class selection
+        VBox leftPanel = createLeftPanel();
+        ScrollPane leftScroll = new ScrollPane(leftPanel);
+        leftScroll.setFitToWidth(true);
+        leftScroll.setMinWidth(MIN_LEFT_WIDTH);
+
+        // Center: matrix canvas
+        matrixCanvas = new Canvas(MIN_CANVAS_SIZE, MIN_CANVAS_SIZE);
+        setupCanvasInteraction();
+        ScrollPane canvasScroll = new ScrollPane(matrixCanvas);
+        canvasScroll.setPannable(true);
+        canvasScroll.setMinWidth(MIN_CENTER_WIDTH);
+
+        // Right panel: metrics and per-image summary
+        VBox rightPanel = createRightPanel();
+        ScrollPane rightScroll = new ScrollPane(rightPanel);
+        rightScroll.setFitToWidth(true);
+        rightScroll.setMinWidth(MIN_RIGHT_WIDTH);
+
+        // Use SplitPane for resizable columns
+        SplitPane splitPane = new SplitPane();
+        splitPane.getItems().addAll(leftScroll, canvasScroll, rightScroll);
+
+        // Set initial divider positions (proportional: 0.0 to 1.0)
+        // Left ~22%, Center ~56%, Right ~22%
+        splitPane.setDividerPositions(0.22, 0.78);
+
+        // Enforce minimum widths via listener
+        splitPane.widthProperty().addListener((obs, oldVal, newVal) -> {
+            double totalWidth = newVal.doubleValue();
+            if (totalWidth > 0) {
+                double minLeftRatio = MIN_LEFT_WIDTH / totalWidth;
+                double minRightRatio = 1.0 - (MIN_RIGHT_WIDTH / totalWidth);
+                double minCenterEnd = 1.0 - (MIN_RIGHT_WIDTH / totalWidth);
+
+                // Constrain first divider (left edge of center)
+                if (splitPane.getDividerPositions().length > 0) {
+                    double pos0 = splitPane.getDividerPositions()[0];
+                    if (pos0 < minLeftRatio) {
+                        splitPane.setDividerPosition(0, minLeftRatio);
+                    }
+                }
+
+                // Constrain second divider (right edge of center)
+                if (splitPane.getDividerPositions().length > 1) {
+                    double pos1 = splitPane.getDividerPositions()[1];
+                    if (pos1 > minRightRatio) {
+                        splitPane.setDividerPosition(1, minRightRatio);
+                    }
+                    // Also ensure center has minimum width
+                    double pos0 = splitPane.getDividerPositions()[0];
+                    double centerWidth = (pos1 - pos0) * totalWidth;
+                    if (centerWidth < MIN_CENTER_WIDTH) {
+                        double neededRatio = MIN_CENTER_WIDTH / totalWidth;
+                        splitPane.setDividerPosition(1, pos0 + neededRatio);
+                    }
+                }
+            }
+        });
+
+        root.setCenter(splitPane);
+
+        // Bottom: controls and buttons
+        VBox bottomBox = createBottomBar();
+        root.setBottom(bottomBox);
+
+        // Initial analysis
+        Platform.runLater(this::runInitialDiscovery);
+
+        Scene scene = new Scene(root, 1200, 800);
+        stage.setScene(scene);
+        stage.show();
+
+        logger.info("Project Confusion Matrix dialog opened for project with {} images",
+                project.getImageList().size());
+    }
+
+    /**
+     * Creates the left panel with image and class selection.
+     */
+    private VBox createLeftPanel() {
+        VBox panel = new VBox(15);
+        panel.setPadding(new Insets(10));
+
+        // View mode selector
+        Label viewLabel = new Label("View Mode");
+        viewLabel.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+
+        viewModeCombo = new ComboBox<>();
+        viewModeCombo.getItems().add("Aggregated (All Selected)");
+        viewModeCombo.setValue("Aggregated (All Selected)");
+        viewModeCombo.setMaxWidth(Double.MAX_VALUE);
+        viewModeCombo.setOnAction(e -> onViewModeChanged());
+
+        // Image selection header
+        Label imageHeader = new Label("Image Selection");
+        imageHeader.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+
+        // Select all/none buttons
+        HBox imageButtons = new HBox(10);
+        Button selectAllImages = new Button("All");
+        selectAllImages.setOnAction(e -> setAllImageCheckboxes(true));
+        Button selectNoImages = new Button("None");
+        selectNoImages.setOnAction(e -> setAllImageCheckboxes(false));
+        imageButtons.getChildren().addAll(selectAllImages, selectNoImages);
+
+        // Image checkboxes container
+        imageSelectionBox = new VBox(3);
+        populateImageCheckboxes();
+
+        // Outlier detection settings
+        Label outlierHeader = new Label("Outlier Detection");
+        outlierHeader.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+
+        outlierMethodCombo = new ComboBox<>();
+        outlierMethodCombo.getItems().addAll(OutlierDetector.Method.values());
+        outlierMethodCombo.setValue(outlierMethod);
+        outlierMethodCombo.setMaxWidth(Double.MAX_VALUE);
+        outlierMethodCombo.setOnAction(e -> {
+            outlierMethod = outlierMethodCombo.getValue();
+            updateOutlierDetection();
+        });
+
+        Label metricsLabel = new Label("Flag outliers for:");
+        VBox outlierMetricsBox = new VBox(3);
+        for (String metric : OutlierDetector.AVAILABLE_METRICS) {
+            CheckBox cb = new CheckBox(OutlierDetector.METRIC_DISPLAY_NAMES.get(metric));
+            cb.setSelected(selectedOutlierMetrics.contains(metric));
+            cb.setOnAction(e -> {
+                if (cb.isSelected()) {
+                    selectedOutlierMetrics.add(metric);
+                } else {
+                    selectedOutlierMetrics.remove(metric);
+                }
+                updateOutlierDetection();
+            });
+            outlierMetricCheckboxes.put(metric, cb);
+            outlierMetricsBox.getChildren().add(cb);
+        }
+
+        // Class selection header
+        Label classHeader = new Label("Class Selection");
+        classHeader.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+
+        HBox classButtons = new HBox(10);
+        Button selectAllClasses = new Button("All");
+        selectAllClasses.setOnAction(e -> setAllClassCheckboxes(true));
+        Button selectNoClasses = new Button("None");
+        selectNoClasses.setOnAction(e -> setAllClassCheckboxes(false));
+        classButtons.getChildren().addAll(selectAllClasses, selectNoClasses);
+
+        classSelectionBox = new VBox(3);
+
+        panel.getChildren().addAll(
+                viewLabel, viewModeCombo,
+                new Separator(),
+                imageHeader, imageButtons, imageSelectionBox,
+                new Separator(),
+                outlierHeader, outlierMethodCombo, metricsLabel, outlierMetricsBox,
+                new Separator(),
+                classHeader, classButtons, classSelectionBox
+        );
+
+        return panel;
+    }
+
+    /**
+     * Creates the right panel with metrics and per-image summary.
+     */
+    private VBox createRightPanel() {
+        VBox panel = new VBox(15);
+        panel.setPadding(new Insets(10));
+
+        metricsBox = new VBox(5);
+        perImageSummaryBox = new VBox(5);
+
+        panel.getChildren().addAll(metricsBox, new Separator(), perImageSummaryBox);
+        return panel;
+    }
+
+    /**
+     * Creates the bottom bar with controls.
+     */
+    private VBox createBottomBar() {
+        VBox box = new VBox(5);
+        box.setPadding(new Insets(10, 0, 0, 0));
+
+        // Progress bar
+        progressBar = new ProgressBar();
+        progressBar.setMaxWidth(Double.MAX_VALUE);
+        progressBar.setVisible(false);
+
+        // Controls row
+        HBox controls = new HBox(10);
+        controls.setAlignment(Pos.CENTER_LEFT);
+
+        statusLabel = new Label("Ready");
+        statusLabel.setStyle("-fx-text-fill: #666;");
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        splitClassesCheckBox = new CheckBox("Split classes");
+        splitClassesCheckBox.setSelected(false);
+        splitClassesCheckBox.setTooltip(new Tooltip("Split composite classifications into components"));
+        splitClassesCheckBox.setOnAction(e -> runInitialDiscovery());
+
+        allDetectionsCheckBox = new CheckBox("All Detections");
+        allDetectionsCheckBox.setSelected(CMPreferences.isApplyToAllDetections());
+        allDetectionsCheckBox.setTooltip(new Tooltip(
+                "Apply to all Detections?\n" +
+                "All types of detections will be counted, not just\n" +
+                "'Cell Objects' which consist of both nuclear and\n" +
+                "cell boundary ROIs."));
+        allDetectionsCheckBox.setOnAction(e -> {
+            CMPreferences.setApplyToAllDetections(allDetectionsCheckBox.isSelected());
+            runInitialDiscovery();
+        });
+
+        verboseLoggingCheckBox = new CheckBox("Verbose");
+        verboseLoggingCheckBox.setSelected(false);
+        verboseLoggingCheckBox.setTooltip(new Tooltip("Print detailed results to console"));
+
+        Button refreshButton = new Button("Refresh");
+        refreshButton.setOnAction(e -> runAnalysis());
+
+        Button exportButton = new Button("Export CSV...");
+        exportButton.setOnAction(e -> exportToCSV());
+
+        Hyperlink helpLink = new Hyperlink("Documentation");
+        helpLink.setOnAction(e -> {
+            try {
+                Desktop.getDesktop().browse(
+                        new URI("https://github.com/kgallik/QuPath_Confusion_Matrix_Extension"));
+            } catch (Exception ex) {
+                logger.error("Error opening documentation link", ex);
+            }
+        });
+
+        Button closeButton = new Button("Close");
+        closeButton.setOnAction(e -> stage.close());
+
+        controls.getChildren().addAll(statusLabel, spacer, splitClassesCheckBox, allDetectionsCheckBox,
+                verboseLoggingCheckBox, refreshButton, exportButton, helpLink, closeButton);
+
+        box.getChildren().addAll(progressBar, controls);
+        return box;
+    }
+
+    /**
+     * Populates the image selection checkboxes.
+     */
+    private void populateImageCheckboxes() {
+        imageSelectionBox.getChildren().clear();
+        imageCheckboxes.clear();
+
+        for (ProjectImageEntry<?> entry : project.getImageList()) {
+            CheckBox cb = new CheckBox(truncateName(entry.getImageName(), 30));
+            cb.setSelected(true);
+            cb.setTooltip(new Tooltip(entry.getImageName()));
+            cb.setOnAction(e -> updateViewModeOptions());
+            imageCheckboxes.put(entry, cb);
+            imageSelectionBox.getChildren().add(cb);
+        }
+    }
+
+    /**
+     * Updates the styling of image checkboxes based on outlier status.
+     */
+    private void updateImageCheckboxStyling() {
+        if (projectResult == null) return;
+
+        for (ImageAnalysisResult imgResult : projectResult.getImageResults()) {
+            CheckBox cb = imageCheckboxes.get(imgResult.getEntry());
+            if (cb == null) continue;
+
+            if (imgResult.isOutlier()) {
+                double severity = Math.min(imgResult.getMaxZScore() / 3.0, 1.0);
+                int red = (int) (255 * severity);
+                int green = (int) (200 * (1 - severity));
+                cb.setStyle(String.format("-fx-text-fill: rgb(%d, %d, 0); -fx-font-weight: bold;", red, green));
+
+                String outlierInfo = "OUTLIER: " + String.join(", ", imgResult.getOutlierMetrics());
+                cb.setTooltip(new Tooltip(imgResult.getImageName() + "\n" + outlierInfo));
+            } else {
+                cb.setStyle("");
+                cb.setTooltip(new Tooltip(imgResult.getImageName()));
+            }
+        }
+    }
+
+    /**
+     * Runs initial class discovery across the project.
+     */
+    private void runInitialDiscovery() {
+        statusLabel.setText("Discovering classes...");
+        progressBar.setVisible(true);
+        progressBar.setProgress(-1);
+
+        List<ProjectImageEntry<?>> entries = new ArrayList<>(project.getImageList());
+        boolean splitMode = splitClassesCheckBox.isSelected();
+        boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
+
+        Task<ProjectClassDiscovery> task = new Task<>() {
+            @Override
+            protected ProjectClassDiscovery call() throws Exception {
+                return ProjectClassDiscovery.discover(project, entries, splitMode, useAllDetections,
+                        progress -> Platform.runLater(() -> progressBar.setProgress(progress)));
+            }
+        };
+
+        task.setOnSucceeded(e -> {
+            classDiscovery = task.getValue();
+            progressBar.setVisible(false);
+
+            if (classDiscovery != null && classDiscovery.hasMatchingClasses()) {
+                selectedClasses = new ArrayList<>(classDiscovery.getUnionClassList());
+                rebuildClassSelection();
+                runAnalysis();
+            } else {
+                statusLabel.setText("No matching classes found across project");
+                drawNoDataMessage("No classes found in both cells and points across any image.");
+            }
+        });
+
+        task.setOnFailed(e -> {
+            progressBar.setVisible(false);
+            statusLabel.setText("Class discovery failed");
+            logger.error("Class discovery failed", task.getException());
+        });
+
+        new Thread(task).start();
+    }
+
+    /**
+     * Runs the analysis on selected images.
+     */
+    private void runAnalysis() {
+        List<ProjectImageEntry<?>> selectedEntries = getSelectedEntries();
+        if (selectedEntries.isEmpty()) {
+            statusLabel.setText("No images selected");
+            projectResult = null;
+            drawNoDataMessage("Select at least one image to analyze.");
+            updateMetrics();
+            return;
+        }
+
+        if (selectedClasses.isEmpty()) {
+            statusLabel.setText("No classes selected");
+            projectResult = null;
+            drawNoDataMessage("Select at least one class to analyze.");
+            updateMetrics();
+            return;
+        }
+
+        statusLabel.setText("Analyzing...");
+        progressBar.setVisible(true);
+        progressBar.setProgress(0);
+
+        boolean splitMode = splitClassesCheckBox.isSelected();
+        boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
+        long startTime = System.currentTimeMillis();
+
+        // Get number of parallel threads from QuPath preferences
+        int numThreads = PathPrefs.numCommandThreadsProperty().get();
+
+        Task<ProjectAnalysisResult> task = new Task<>() {
+            @Override
+            protected ProjectAnalysisResult call() throws Exception {
+                List<ImageAnalysisResult> results = new ArrayList<>();
+                int processed = 0;
+                int total = selectedEntries.size();
+
+                // Process images (could be parallelized in future)
+                for (ProjectImageEntry<?> entry : selectedEntries) {
+                    try {
+                        @SuppressWarnings("unchecked")
+                        ImageData<BufferedImage> imageData = (ImageData<BufferedImage>) entry.readImageData();
+
+                        if (imageData != null) {
+                            MultiClassAnalyzer analyzer = new MultiClassAnalyzer(selectedClasses, splitMode, useAllDetections);
+                            MultiClassConfusionMatrix matrix = analyzer.analyze(imageData);
+                            results.add(new ImageAnalysisResult(entry, matrix));
+                        } else {
+                            results.add(new ImageAnalysisResult(entry, null));
+                        }
+                    } catch (Exception ex) {
+                        logger.warn("Error analyzing {}: {}", entry.getImageName(), ex.getMessage());
+                        results.add(new ImageAnalysisResult(entry, null));
+                    }
+
+                    processed++;
+                    int finalProcessed = processed;
+                    Platform.runLater(() -> {
+                        progressBar.setProgress((double) finalProcessed / total);
+                        statusLabel.setText(String.format("Analyzing %d/%d...", finalProcessed, total));
+                    });
+                }
+
+                long duration = System.currentTimeMillis() - startTime;
+                return ProjectAnalysisResult.aggregate(results, selectedClasses, duration);
+            }
+        };
+
+        task.setOnSucceeded(e -> {
+            projectResult = task.getValue();
+            progressBar.setVisible(false);
+
+            // Run outlier detection
+            updateOutlierDetection();
+
+            // Update UI
+            updateViewModeOptions();
+            updateImageCheckboxStyling();
+            updateDisplay();
+
+            statusLabel.setText(String.format("Analysis complete: %d images, %d cells (%d ms)",
+                    projectResult.getValidImageCount(),
+                    projectResult.getTotalLabeledCells(),
+                    projectResult.getAnalysisTimeMs()));
+
+            // Verbose output
+            if (verboseLoggingCheckBox.isSelected()) {
+                printConsoleSummary();
+            }
+        });
+
+        task.setOnFailed(e -> {
+            progressBar.setVisible(false);
+            statusLabel.setText("Analysis failed");
+            logger.error("Project analysis failed", task.getException());
+        });
+
+        new Thread(task).start();
+    }
+
+    /**
+     * Updates outlier detection based on current settings.
+     */
+    private void updateOutlierDetection() {
+        if (projectResult != null && !selectedOutlierMetrics.isEmpty()) {
+            OutlierDetector.detectOutliers(
+                    projectResult.getImageResults(),
+                    selectedOutlierMetrics,
+                    outlierMethod);
+            updateImageCheckboxStyling();
+            updatePerImageSummary();
+        }
+    }
+
+    /**
+     * Updates the view mode dropdown with per-image options.
+     */
+    private void updateViewModeOptions() {
+        String currentSelection = viewModeCombo.getValue();
+        viewModeCombo.getItems().clear();
+        viewModeCombo.getItems().add("Aggregated (All Selected)");
+
+        if (projectResult != null) {
+            for (ImageAnalysisResult imgResult : projectResult.getImageResults()) {
+                if (imgResult.hasValidData()) {
+                    String name = imgResult.getImageName();
+                    if (name.length() > 40) {
+                        name = name.substring(0, 37) + "...";
+                    }
+                    viewModeCombo.getItems().add(name);
+                }
+            }
+        }
+
+        // Try to restore selection
+        if (viewModeCombo.getItems().contains(currentSelection)) {
+            viewModeCombo.setValue(currentSelection);
+        } else {
+            viewModeCombo.setValue("Aggregated (All Selected)");
+        }
+    }
+
+    /**
+     * Handles view mode changes.
+     */
+    private void onViewModeChanged() {
+        String selected = viewModeCombo.getValue();
+        if (selected == null || selected.startsWith("Aggregated")) {
+            showAggregated = true;
+            selectedImageResult = null;
+        } else {
+            showAggregated = false;
+            // Find the matching image result
+            if (projectResult != null) {
+                for (ImageAnalysisResult imgResult : projectResult.getImageResults()) {
+                    String name = imgResult.getImageName();
+                    if (name.length() > 40) {
+                        name = name.substring(0, 37) + "...";
+                    }
+                    if (name.equals(selected)) {
+                        selectedImageResult = imgResult;
+                        break;
+                    }
+                }
+            }
+        }
+        updateDisplay();
+    }
+
+    /**
+     * Updates the entire display.
+     */
+    private void updateDisplay() {
+        drawMatrix();
+        updateMetrics();
+        updatePerImageSummary();
+    }
+
+    /**
+     * Draws the confusion matrix.
+     */
+    private void drawMatrix() {
+        MultiClassConfusionMatrix matrix;
+        if (showAggregated && projectResult != null) {
+            matrix = projectResult.getAggregatedMatrix();
+        } else if (selectedImageResult != null) {
+            matrix = selectedImageResult.getMatrix();
+        } else {
+            drawNoDataMessage("Select images and run analysis.");
+            return;
+        }
+
+        if (matrix == null || !matrix.hasLabeledData()) {
+            drawNoDataMessage("No labeled data available.");
+            return;
+        }
+
+        int n = matrix.getClassCount();
+        List<String> classNames = matrix.getClassNames();
+
+        double matrixTop = TOP_HEADER_SIZE + 60;
+        double canvasWidth = HEADER_SIZE + n * CELL_SIZE + 20;
+        double canvasHeight = matrixTop + n * CELL_SIZE + 40;
+        matrixCanvas.setWidth(Math.max(canvasWidth, MIN_CANVAS_SIZE));
+        matrixCanvas.setHeight(Math.max(canvasHeight, MIN_CANVAS_SIZE));
+
+        GraphicsContext gc = matrixCanvas.getGraphicsContext2D();
+
+        gc.clearRect(0, 0, matrixCanvas.getWidth(), matrixCanvas.getHeight());
+        gc.setFill(Color.WHITE);
+        gc.fillRect(0, 0, matrixCanvas.getWidth(), matrixCanvas.getHeight());
+
+        // Title
+        String title = showAggregated
+                ? "Aggregated Confusion Matrix (" + n + " classes)"
+                : "Confusion Matrix: " + truncateName(selectedImageResult.getImageName(), 30);
+        gc.setFont(Font.font("Arial", FontWeight.BOLD, 16));
+        gc.setFill(Color.BLACK);
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.fillText(title, HEADER_SIZE + n * CELL_SIZE / 2, 25);
+
+        gc.setFont(Font.font("Arial", FontWeight.BOLD, 12));
+        gc.fillText("Predicted", HEADER_SIZE + n * CELL_SIZE / 2, 45);
+
+        // Vertical "Actual" label
+        gc.save();
+        gc.translate(20, matrixTop + n * CELL_SIZE / 2);
+        gc.rotate(-90);
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.fillText("Actual (Ground Truth)", 0, 0);
+        gc.restore();
+
+        // Column headers
+        gc.setFont(Font.font("Arial", FontWeight.NORMAL, 10));
+        gc.setFill(Color.BLACK);
+        double lineHeight = 12;
+        for (int j = 0; j < n; j++) {
+            List<String> lines = wrapText(classNames.get(j), MAX_CHARS_PER_LINE, MAX_LINES);
+            gc.save();
+            gc.translate(HEADER_SIZE + j * CELL_SIZE + CELL_SIZE / 2, matrixTop - 8);
+            gc.rotate(-45);
+            gc.setTextAlign(TextAlignment.LEFT);
+            for (int lineIdx = 0; lineIdx < lines.size(); lineIdx++) {
+                gc.fillText(lines.get(lineIdx), 0, lineIdx * lineHeight);
+            }
+            gc.restore();
+        }
+
+        // Row headers
+        gc.setTextAlign(TextAlignment.RIGHT);
+        for (int i = 0; i < n; i++) {
+            List<String> lines = wrapText(classNames.get(i), 18, MAX_LINES);
+            double totalHeight = lines.size() * lineHeight;
+            double startY = matrixTop + i * CELL_SIZE + CELL_SIZE / 2 - totalHeight / 2 + lineHeight / 2;
+            for (int lineIdx = 0; lineIdx < lines.size(); lineIdx++) {
+                gc.fillText(lines.get(lineIdx), HEADER_SIZE - 8, startY + lineIdx * lineHeight);
+            }
+        }
+
+        // Draw cells
+        int maxVal = matrix.getMaxValue();
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                int value = matrix.getCount(i, j);
+                boolean isHovered = (hoveredCell != null && hoveredCell[0] == i && hoveredCell[1] == j);
+                boolean isDiagonal = (i == j);
+                drawCell(gc, HEADER_SIZE + j * CELL_SIZE, matrixTop + i * CELL_SIZE,
+                        CELL_SIZE, value, maxVal, isDiagonal, isHovered);
+            }
+        }
+
+        // Legend
+        double legendY = matrixTop + n * CELL_SIZE + 20;
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFont(Font.font("Arial", FontWeight.NORMAL, 10));
+        gc.setFill(Color.GRAY);
+        String legendText = showAggregated
+                ? "Click cells for breakdown & navigate. Diagonal = correct predictions."
+                : "Click cell to select & navigate; click again to jump to next.";
+        gc.fillText(legendText, HEADER_SIZE, legendY);
+    }
+
+    /**
+     * Draws a single matrix cell.
+     */
+    private void drawCell(GraphicsContext gc, double x, double y, double size,
+                          int value, int maxVal, boolean isDiagonal, boolean isHovered) {
+        double intensity = maxVal > 0 ? (double) value / maxVal : 0;
+
+        Color cellColor;
+        if (isHovered) {
+            cellColor = Color.rgb(255, 200, 100);
+        } else if (isDiagonal) {
+            int green = (int) (150 + 100 * intensity);
+            int blue = (int) (150 + 100 * intensity);
+            cellColor = Color.rgb(100, Math.min(255, green), Math.min(255, blue));
+        } else {
+            if (value > 0) {
+                int red = (int) (200 + 55 * intensity);
+                int green = (int) (200 - 100 * intensity);
+                cellColor = Color.rgb(Math.min(255, red), Math.max(100, green), 100);
+            } else {
+                cellColor = Color.rgb(240, 240, 240);
+            }
+        }
+
+        gc.setFill(cellColor);
+        gc.fillRect(x + 1, y + 1, size - 2, size - 2);
+
+        gc.setStroke(isDiagonal ? Color.rgb(0, 100, 0) : Color.DARKGRAY);
+        gc.setLineWidth(isHovered ? 3 : (isDiagonal ? 2 : 1));
+        gc.strokeRect(x + 1, y + 1, size - 2, size - 2);
+
+        gc.setFont(Font.font("Arial", FontWeight.BOLD, value > 999 ? 10 : 14));
+        gc.setFill(Color.BLACK);
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.fillText(String.valueOf(value), x + size / 2, y + size / 2 + 5);
+        gc.setTextAlign(TextAlignment.LEFT);
+    }
+
+    /**
+     * Draws a no-data message.
+     */
+    private void drawNoDataMessage(String message) {
+        GraphicsContext gc = matrixCanvas.getGraphicsContext2D();
+        gc.clearRect(0, 0, matrixCanvas.getWidth(), matrixCanvas.getHeight());
+        gc.setFill(Color.WHITE);
+        gc.fillRect(0, 0, matrixCanvas.getWidth(), matrixCanvas.getHeight());
+
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.setFont(Font.font("Arial", FontWeight.BOLD, 16));
+        gc.setFill(Color.rgb(150, 50, 50));
+        gc.fillText("No Data Available", matrixCanvas.getWidth() / 2, 100);
+
+        gc.setFont(Font.font("Arial", FontWeight.NORMAL, 12));
+        gc.setFill(Color.DARKGRAY);
+        gc.fillText(message, matrixCanvas.getWidth() / 2, 130);
+    }
+
+    /**
+     * Updates the metrics panel.
+     */
+    private void updateMetrics() {
+        metricsBox.getChildren().clear();
+
+        MultiClassConfusionMatrix matrix = null;
+        if (showAggregated && projectResult != null) {
+            matrix = projectResult.getAggregatedMatrix();
+        } else if (selectedImageResult != null) {
+            matrix = selectedImageResult.getMatrix();
+        }
+
+        if (matrix == null || !matrix.hasLabeledData()) {
+            Label noData = new Label("No data to display");
+            noData.setStyle("-fx-text-fill: #666;");
+            metricsBox.getChildren().add(noData);
+            return;
+        }
+
+        String headerText = showAggregated ? "Aggregated Metrics" : "Image Metrics";
+        Label header = new Label(headerText);
+        header.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+        metricsBox.getChildren().add(header);
+
+        // Primary recommended metrics (Metrics Reloaded)
+        addMetricRowWithTooltip("Balanced Accuracy", String.format("%.3f", matrix.getBalancedAccuracy()),
+                "Balanced Accuracy = average of per-class Recall (sensitivity).\n\n" +
+                "Why use it?\n" +
+                "- Treats all classes equally regardless of size\n" +
+                "- If one class has 1000 samples and another has 10,\n" +
+                "  both contribute equally to Balanced Accuracy\n" +
+                "- Robust to class imbalance (recommended by Metrics Reloaded)\n\n" +
+                "Interpretation: 0.5 = random guessing, 1.0 = perfect");
+        addMetricRowWithTooltip("MCC", String.format("%.3f", matrix.getMatthewsCorrelationCoefficient()),
+                "Matthews Correlation Coefficient (MCC)\n\n" +
+                "Considered one of the most reliable single metrics for classification.\n" +
+                "Uses all four confusion matrix quadrants (TP, TN, FP, FN).\n\n" +
+                "Interpretation:\n" +
+                "+1 = perfect prediction\n" +
+                " 0 = no better than random\n" +
+                "-1 = total disagreement (predictions are inverted)\n\n" +
+                "Advantage: Works well even with imbalanced classes.");
+        addMetricRowWithTooltip("Cohen's Kappa", String.format("%.3f", matrix.getCohensKappa()),
+                "Cohen's Kappa measures agreement corrected for chance.\n\n" +
+                "Answers: 'How much better is the classifier than random guessing?'\n\n" +
+                "Interpretation (Landis & Koch):\n" +
+                "< 0.00 = Poor (less than chance)\n" +
+                "0.00-0.20 = Slight agreement\n" +
+                "0.21-0.40 = Fair agreement\n" +
+                "0.41-0.60 = Moderate agreement\n" +
+                "0.61-0.80 = Substantial agreement\n" +
+                "0.81-1.00 = Almost perfect agreement");
+
+        metricsBox.getChildren().add(new Separator());
+
+        // Macro-averaged metrics
+        Label macroHeader = new Label("Macro Averages");
+        macroHeader.setFont(Font.font("Arial", FontWeight.BOLD, 12));
+        metricsBox.getChildren().add(macroHeader);
+
+        addMetricRowWithTooltip("Macro Precision", String.format("%.3f", matrix.getMacroPrecision()),
+                "Macro Precision = unweighted average of per-class Precision.\n\n" +
+                "Precision answers: 'When the classifier predicts class X,\n" +
+                "how often is it correct?'\n\n" +
+                "Precision = TP / (TP + FP)\n\n" +
+                "Low precision means many false positives (false alarms).\n" +
+                "Important when false alarms are costly (e.g., unnecessary treatments).");
+        addMetricRowWithTooltip("Macro Recall", String.format("%.3f", matrix.getMacroRecall()),
+                "Macro Recall = unweighted average of per-class Recall.\n" +
+                "(This equals Balanced Accuracy)\n\n" +
+                "Recall answers: 'Of all actual class X samples,\n" +
+                "how many did the classifier find?'\n\n" +
+                "Recall = TP / (TP + FN)\n\n" +
+                "Low recall means many false negatives (missed detections).\n" +
+                "Critical when missing cases is dangerous (e.g., missed tumors).");
+        addMetricRowWithF1Warning("Macro F1", String.format("%.3f", matrix.getMacroF1()));
+
+        metricsBox.getChildren().add(new Separator());
+
+        // Overall Accuracy (with warning if imbalanced)
+        Label accLabel = new Label("Overall Accuracy");
+        Label accValue = new Label(String.format("%.3f", matrix.getOverallAccuracy()));
+        accValue.setStyle("-fx-font-weight: bold;");
+        HBox accRow = new HBox(10, accLabel, accValue);
+        accLabel.setMinWidth(100);
+
+        if (matrix.hasClassImbalance()) {
+            Label warnIcon = new Label(" [!]");
+            warnIcon.setStyle("-fx-text-fill: #cc6600;");
+            warnIcon.setTooltip(new Tooltip("Class imbalance detected. Overall Accuracy may be misleading.\nUse Balanced Accuracy instead."));
+            accRow.getChildren().add(warnIcon);
+        }
+        accLabel.setTooltip(new Tooltip(
+                "Overall Accuracy = total correct / total predictions\n\n" +
+                "The most intuitive metric, BUT can be very misleading!\n\n" +
+                "Example of the problem:\n" +
+                "If 95% of cells are 'Normal' and 5% are 'Tumor',\n" +
+                "a classifier that ALWAYS predicts 'Normal' achieves\n" +
+                "95% accuracy while missing ALL tumors!\n\n" +
+                "When classes are imbalanced, use Balanced Accuracy,\n" +
+                "MCC, or per-class metrics instead."));
+        metricsBox.getChildren().add(accRow);
+
+        metricsBox.getChildren().add(new Separator());
+
+        // Per-class metrics
+        Label perClassHeader = new Label("Per-Class Metrics");
+        perClassHeader.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+        metricsBox.getChildren().add(perClassHeader);
+
+        GridPane grid = new GridPane();
+        grid.setHgap(8);
+        grid.setVgap(3);
+
+        // Headers with tooltips
+        Label classHeader = createBoldLabel("Class");
+        Label nHeader = createBoldLabel("N");
+        nHeader.setTooltip(new Tooltip(
+                "N = Sample count (ground truth instances)\n\n" +
+                "The number of cells actually belonging to this class\n" +
+                "(based on point annotation labels).\n\n" +
+                "Important: Classes with N < 30 may have unreliable metrics\n" +
+                "(highlighted in orange when detected)."));
+        Label pHeader = createBoldLabel("P");
+        pHeader.setTooltip(new Tooltip(
+                "Precision = TP / (TP + FP)\n\n" +
+                "'Of all cells the classifier labeled as this class,\n" +
+                "what fraction actually are this class?'\n\n" +
+                "Low precision = many false positives (false alarms)\n" +
+                "High precision = few false alarms, predictions are trustworthy"));
+        Label rHeader = createBoldLabel("R");
+        rHeader.setTooltip(new Tooltip(
+                "Recall (Sensitivity) = TP / (TP + FN)\n\n" +
+                "'Of all cells that actually are this class,\n" +
+                "what fraction did the classifier find?'\n\n" +
+                "Low recall = many false negatives (missed detections)\n" +
+                "High recall = few missed cases, good at finding this class"));
+
+        // F1 header with warning icon
+        HBox f1HeaderBox = new HBox(2);
+        Label f1Header = createBoldLabel("F1");
+        Label f1Warn = new Label("\u26A0");
+        f1Warn.setStyle("-fx-text-fill: #cc6600; -fx-font-size: 10px;");
+        f1Warn.setTooltip(new Tooltip(
+                "F1 is the harmonic mean of Precision and Recall, weighting them equally.\n" +
+                "This assumes FP and FN have equal cost - often NOT true in pathology.\n\n" +
+                "Example: Missing a tumor cell (FN) = missed diagnosis.\n" +
+                "A false alarm (FP) = just extra review.\n" +
+                "-> For critical cells, prioritize Recall over F1."));
+        f1HeaderBox.getChildren().addAll(f1Header, f1Warn);
+
+        grid.add(classHeader, 0, 0);
+        grid.add(nHeader, 1, 0);
+        grid.add(pHeader, 2, 0);
+        grid.add(rHeader, 3, 0);
+        grid.add(f1HeaderBox, 4, 0);
+
+        List<String> classNames = matrix.getClassNames();
+        int minSamplesThreshold = 30;
+
+        for (int i = 0; i < classNames.size(); i++) {
+            String fullName = classNames.get(i);
+            String displayName = truncateName(fullName, 10);
+            Label nameLabel = new Label(displayName);
+            if (!displayName.equals(fullName)) {
+                nameLabel.setTooltip(new Tooltip(fullName));
+            }
+
+            int sampleCount = matrix.getActualTotal(i);
+            Label nLabel = new Label(String.valueOf(sampleCount));
+
+            // Highlight small sample classes
+            if (sampleCount < minSamplesThreshold && sampleCount > 0) {
+                nLabel.setStyle("-fx-text-fill: #cc6600;");
+                nLabel.setTooltip(new Tooltip("Small sample size (<30). Metrics may be unreliable."));
+            }
+
+            grid.add(nameLabel, 0, i + 1);
+            grid.add(nLabel, 1, i + 1);
+            grid.add(new Label(String.format("%.2f", matrix.getPrecision(i))), 2, i + 1);
+            grid.add(new Label(String.format("%.2f", matrix.getRecall(i))), 3, i + 1);
+            grid.add(new Label(String.format("%.2f", matrix.getF1Score(i))), 4, i + 1);
+        }
+
+        metricsBox.getChildren().add(grid);
+
+        // Data summary
+        metricsBox.getChildren().add(new Separator());
+        Label summaryHeader = new Label("Data Summary");
+        summaryHeader.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+        metricsBox.getChildren().add(summaryHeader);
+
+        if (showAggregated && projectResult != null) {
+            addMetricRow("Images", String.valueOf(projectResult.getValidImageCount()));
+            addMetricRow("Outliers", String.valueOf(projectResult.getOutlierCount()));
+        }
+        addMetricRow("Total Cells", String.valueOf(matrix.getTotalCells()));
+        addMetricRow("Labeled", String.valueOf(matrix.getTotalLabeled()));
+        addMetricRow("Coverage", String.format("%.1f%%", matrix.getCoverage()));
+
+        if (matrix.hasClassImbalance()) {
+            addMetricRow("Imbalance Ratio", String.format("%.1f:1", matrix.getClassImbalanceRatio()));
+        }
+    }
+
+    /**
+     * Adds a metric row with a tooltip explanation.
+     */
+    private void addMetricRowWithTooltip(String name, String value, String tooltipText) {
+        HBox row = new HBox(10);
+        Label nameLabel = new Label(name + ":");
+        nameLabel.setMinWidth(100);
+        nameLabel.setTooltip(new Tooltip(tooltipText));
+        Label valueLabel = new Label(value);
+        valueLabel.setStyle("-fx-font-weight: bold;");
+        row.getChildren().addAll(nameLabel, valueLabel);
+        metricsBox.getChildren().add(row);
+    }
+
+    /**
+     * Adds an F1 metric row with a warning icon about equal FP/FN cost assumption.
+     */
+    private void addMetricRowWithF1Warning(String name, String value) {
+        HBox row = new HBox(5);
+        Label nameLabel = new Label(name + ":");
+        nameLabel.setMinWidth(100);
+        Label valueLabel = new Label(value);
+        valueLabel.setStyle("-fx-font-weight: bold;");
+        Label warnIcon = new Label("\u26A0");
+        warnIcon.setStyle("-fx-text-fill: #cc6600;");
+        warnIcon.setTooltip(new Tooltip(
+                "F1 is the harmonic mean of Precision and Recall, weighting them equally.\n" +
+                "This implicitly assumes false positives (FP) and false negatives (FN)\n" +
+                "have equal cost - which is often NOT true in pathology.\n\n" +
+                "Example: If detecting rare tumor cells:\n" +
+                "- Missing a tumor cell (FN) could mean missed diagnosis\n" +
+                "- A false alarm (FP) just means extra review\n" +
+                "-> FN is far more costly, so Recall matters more than F1\n\n" +
+                "Guidance:\n" +
+                "- Critical/rare cells: prioritize Recall (catch all positives)\n" +
+                "- Abundant cells where FP are costly: prioritize Precision"));
+        row.getChildren().addAll(nameLabel, valueLabel, warnIcon);
+        metricsBox.getChildren().add(row);
+    }
+
+    /**
+     * Updates the per-image summary table.
+     */
+    private void updatePerImageSummary() {
+        perImageSummaryBox.getChildren().clear();
+
+        if (projectResult == null || !showAggregated) {
+            return;
+        }
+
+        Label header = new Label("Per-Image Summary");
+        header.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+        perImageSummaryBox.getChildren().add(header);
+
+        GridPane grid = new GridPane();
+        grid.setHgap(8);
+        grid.setVgap(3);
+
+        grid.add(createBoldLabel("Image"), 0, 0);
+        grid.add(createBoldLabel("Acc"), 1, 0);
+        grid.add(createBoldLabel("F1"), 2, 0);
+        grid.add(createBoldLabel("N"), 3, 0);
+
+        int row = 1;
+        for (ImageAnalysisResult imgResult : projectResult.getImageResults()) {
+            String name = truncateName(imgResult.getImageName(), 15);
+            Label nameLabel = new Label(name);
+            nameLabel.setTooltip(new Tooltip(imgResult.getImageName()));
+
+            if (imgResult.isOutlier()) {
+                nameLabel.setStyle("-fx-text-fill: #c00; -fx-font-weight: bold;");
+            }
+
+            grid.add(nameLabel, 0, row);
+
+            if (imgResult.hasValidData()) {
+                Label accLabel = new Label(String.format("%.2f", imgResult.getMetric("accuracy")));
+                Label f1Label = new Label(String.format("%.2f", imgResult.getMetric("f1")));
+                Label nLabel = new Label(String.valueOf(imgResult.getLabeledCount()));
+
+                if (imgResult.isOutlierFor("accuracy")) {
+                    accLabel.setStyle("-fx-text-fill: #c00;");
+                }
+                if (imgResult.isOutlierFor("f1")) {
+                    f1Label.setStyle("-fx-text-fill: #c00;");
+                }
+
+                grid.add(accLabel, 1, row);
+                grid.add(f1Label, 2, row);
+                grid.add(nLabel, 3, row);
+            } else {
+                grid.add(new Label("N/A"), 1, row);
+                grid.add(new Label("N/A"), 2, row);
+                grid.add(new Label("0"), 3, row);
+            }
+
+            row++;
+        }
+
+        perImageSummaryBox.getChildren().add(grid);
+    }
+
+    private void addMetricRow(String name, String value) {
+        HBox row = new HBox(10);
+        Label nameLabel = new Label(name + ":");
+        nameLabel.setMinWidth(100);
+        Label valueLabel = new Label(value);
+        valueLabel.setStyle("-fx-font-weight: bold;");
+        row.getChildren().addAll(nameLabel, valueLabel);
+        metricsBox.getChildren().add(row);
+    }
+
+    private Label createBoldLabel(String text) {
+        Label label = new Label(text);
+        label.setFont(Font.font("Arial", FontWeight.BOLD, 11));
+        return label;
+    }
+
+    /**
+     * Sets up mouse interaction on the canvas.
+     */
+    private void setupCanvasInteraction() {
+        matrixCanvas.setOnMouseMoved((MouseEvent event) -> {
+            int[] newHovered = getCellAtPosition(event.getX(), event.getY());
+            if (!Arrays.equals(newHovered, hoveredCell)) {
+                hoveredCell = newHovered;
+                drawMatrix();
+                matrixCanvas.setCursor(hoveredCell != null ? Cursor.HAND : Cursor.DEFAULT);
+            }
+        });
+
+        matrixCanvas.setOnMouseClicked((MouseEvent event) -> {
+            int[] clicked = getCellAtPosition(event.getX(), event.getY());
+            if (clicked != null) {
+                handleCellClick(clicked[0], clicked[1]);
+            }
+        });
+
+        matrixCanvas.setOnMouseExited((MouseEvent event) -> {
+            if (hoveredCell != null) {
+                hoveredCell = null;
+                drawMatrix();
+                matrixCanvas.setCursor(Cursor.DEFAULT);
+            }
+        });
+    }
+
+    /**
+     * Gets the cell at mouse position.
+     */
+    private int[] getCellAtPosition(double mouseX, double mouseY) {
+        MultiClassConfusionMatrix matrix = showAggregated && projectResult != null
+                ? projectResult.getAggregatedMatrix()
+                : (selectedImageResult != null ? selectedImageResult.getMatrix() : null);
+
+        if (matrix == null) return null;
+
+        int n = matrix.getClassCount();
+        double matrixTop = TOP_HEADER_SIZE + 60;
+        double cellX = mouseX - HEADER_SIZE;
+        double cellY = mouseY - matrixTop;
+
+        if (cellX >= 0 && cellY >= 0) {
+            int col = (int) (cellX / CELL_SIZE);
+            int row = (int) (cellY / CELL_SIZE);
+            if (row >= 0 && row < n && col >= 0 && col < n) {
+                return new int[]{row, col};
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Handles cell click - shows breakdown for aggregated, selects cells for single image.
+     */
+    private void handleCellClick(int actualIndex, int predictedIndex) {
+        if (showAggregated && projectResult != null) {
+            // Show breakdown popup AND try to select in current image
+            showCellBreakdownPopup(actualIndex, predictedIndex);
+            selectCellsInCurrentImage(actualIndex, predictedIndex);
+        } else if (selectedImageResult != null) {
+            // Try to select cells in the current viewer
+            selectCellsForImage(selectedImageResult, actualIndex, predictedIndex);
+        }
+    }
+
+    /**
+     * Shows a popup with per-image breakdown for an aggregated cell.
+     */
+    private void showCellBreakdownPopup(int actualIndex, int predictedIndex) {
+        if (projectResult == null) return;
+
+        String actualClass = projectResult.getAllClasses().get(actualIndex);
+        String predictedClass = projectResult.getAllClasses().get(predictedIndex);
+        int totalCount = projectResult.getAggregatedMatrix().getCount(actualIndex, predictedIndex);
+
+        String breakdownText = projectResult.getCellBreakdownText(actualIndex, predictedIndex);
+
+        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        alert.setTitle("Cell Breakdown");
+        alert.setHeaderText(String.format("Actual: %s -> Predicted: %s\nTotal: %d cells",
+                actualClass, predictedClass, totalCount));
+
+        TextArea textArea = new TextArea(breakdownText);
+        textArea.setEditable(false);
+        textArea.setWrapText(true);
+        textArea.setPrefRowCount(10);
+        textArea.setPrefColumnCount(40);
+
+        alert.getDialogPane().setContent(textArea);
+        alert.showAndWait();
+    }
+
+    /**
+     * Tries to select cells in the currently open image.
+     */
+    private void selectCellsInCurrentImage(int actualIndex, int predictedIndex) {
+        ImageData<BufferedImage> currentImageData = qupath.getImageData();
+        if (currentImageData == null) {
+            return;
+        }
+
+        // Find matching image result
+        String currentImageName = null;
+        var currentProject = qupath.getProject();
+        if (currentProject != null) {
+            var entry = currentProject.getEntry(currentImageData);
+            if (entry != null) {
+                currentImageName = entry.getImageName();
+            }
+        }
+
+        if (currentImageName == null) return;
+
+        // Find the corresponding ImageAnalysisResult
+        for (ImageAnalysisResult imgResult : projectResult.getImageResults()) {
+            if (imgResult.getImageName().equals(currentImageName)) {
+                selectCellsForImage(imgResult, actualIndex, predictedIndex);
+                return;
+            }
+        }
+    }
+
+    /**
+     * Selects cells for a specific image and matrix position, and navigates to one.
+     * Clicking the same position again will navigate to the next cell not in the current view.
+     */
+    private void selectCellsForImage(ImageAnalysisResult imgResult, int actualIndex, int predictedIndex) {
+        ImageData<BufferedImage> currentImageData = qupath.getImageData();
+        if (currentImageData == null) {
+            statusLabel.setText("No image open in viewer");
+            return;
+        }
+
+        // Check if the open image matches
+        String currentImageName = null;
+        var currentProject = qupath.getProject();
+        if (currentProject != null) {
+            var entry = currentProject.getEntry(currentImageData);
+            if (entry != null) {
+                currentImageName = entry.getImageName();
+            }
+        }
+
+        if (!imgResult.getImageName().equals(currentImageName)) {
+            statusLabel.setText("Open the image to select cells: " + truncateName(imgResult.getImageName(), 30));
+            return;
+        }
+
+        // Get cells for this position
+        MultiClassConfusionMatrix matrix = imgResult.getMatrix();
+        if (matrix == null) return;
+
+        // Check if this is the same position as before
+        boolean samePosition = lastClickedPosition != null &&
+                lastClickedPosition[0] == actualIndex &&
+                lastClickedPosition[1] == predictedIndex;
+
+        List<PathObject> cells;
+        if (samePosition && lastCellList != null) {
+            // Use cached list, advance to next cell
+            cells = lastCellList;
+            currentCellIndex++;
+            if (currentCellIndex >= cells.size()) {
+                currentCellIndex = 0; // Wrap around
+            }
+        } else {
+            // New position, get fresh cell list
+            boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
+            cells = MultiClassAnalyzer.getCellsForPosition(
+                    currentImageData, matrix, actualIndex, predictedIndex, useAllDetections);
+            lastClickedPosition = new int[]{actualIndex, predictedIndex};
+            lastCellList = cells;
+            currentCellIndex = 0;
+        }
+
+        if (cells.isEmpty()) {
+            statusLabel.setText("No cells in this category");
+            return;
+        }
+
+        PathObjectHierarchy hierarchy = currentImageData.getHierarchy();
+        hierarchy.getSelectionModel().clearSelection();
+        hierarchy.getSelectionModel().selectObjects(cells);
+        hierarchy.fireHierarchyChangedEvent(hierarchy.getRootObject());
+
+        // Navigate to a cell - try to find one NOT in the current view
+        QuPathViewer viewer = qupath.getViewer();
+        PathObject targetCell = findCellOutsideView(cells, currentCellIndex, viewer);
+
+        if (targetCell != null) {
+            // Center the view on this cell
+            double cx = targetCell.getROI().getCentroidX();
+            double cy = targetCell.getROI().getCentroidY();
+            viewer.setCenterPixelLocation(cx, cy);
+        }
+
+        statusLabel.setText(String.format("Selected %d cells - click again to navigate", cells.size()));
+    }
+
+    /**
+     * Finds a cell that is not currently visible in the viewer, starting from the given index.
+     * If all cells are visible, returns the cell at the starting index.
+     *
+     * @param cells the list of cells to search
+     * @param startIndex the index to start from
+     * @param viewer the QuPath viewer
+     * @return a cell to navigate to, or null if the list is empty
+     */
+    private PathObject findCellOutsideView(List<PathObject> cells, int startIndex, QuPathViewer viewer) {
+        if (cells.isEmpty()) {
+            return null;
+        }
+
+        if (viewer == null || !viewer.hasServer()) {
+            // No viewer, just return the cell at startIndex
+            return cells.get(startIndex % cells.size());
+        }
+
+        Shape visibleRegion = viewer.getDisplayedRegionShape();
+        if (visibleRegion == null) {
+            return cells.get(startIndex % cells.size());
+        }
+
+        int size = cells.size();
+        int checkedCount = 0;
+
+        // Start from startIndex and look for a cell outside the visible region
+        for (int i = 0; i < size; i++) {
+            int index = (startIndex + i) % size;
+            PathObject cell = cells.get(index);
+
+            if (cell.getROI() != null) {
+                double cx = cell.getROI().getCentroidX();
+                double cy = cell.getROI().getCentroidY();
+
+                if (!visibleRegion.contains(cx, cy)) {
+                    // Found a cell outside the current view
+                    currentCellIndex = index;
+                    return cell;
+                }
+            }
+            checkedCount++;
+
+            // If we've checked all cells and none are outside, break
+            if (checkedCount >= size) {
+                break;
+            }
+        }
+
+        // All cells are visible (or have null ROIs), just return the one at startIndex
+        return cells.get(startIndex % size);
+    }
+
+    /**
+     * Rebuilds class selection checkboxes.
+     */
+    private void rebuildClassSelection() {
+        classSelectionBox.getChildren().clear();
+
+        if (classDiscovery != null && classDiscovery.hasMatchingClasses()) {
+            // Add None/Ignore* consolidation note if applicable
+            if (classDiscovery.hasNoneClassConsolidation() &&
+                    classDiscovery.getUnionClasses().contains(ClassDiscovery.NONE_CLASS)) {
+                VBox noteBox = new VBox(3);
+                noteBox.setStyle("-fx-background-color: #e8f0ff; -fx-padding: 5; -fx-border-color: #0066cc; -fx-border-radius: 3;");
+
+                Label noteLabel = new Label("Note: 'None' class consolidation");
+                noteLabel.setStyle("-fx-font-weight: bold; -fx-text-fill: #0066cc; -fx-font-size: 10px;");
+                noteBox.getChildren().add(noteLabel);
+
+                String message;
+                if (classDiscovery.hasNullAndIgnoreConsolidation()) {
+                    message = "Unclassified (null) and Ignore* are treated as equivalent under 'None'.";
+                } else if (classDiscovery.hasIgnoreClassifications()) {
+                    message = "Ignore* classifications are treated as 'None'.";
+                } else {
+                    message = "Unclassified (null) objects shown as 'None'.";
+                }
+                Label detail = new Label(message);
+                detail.setWrapText(true);
+                detail.setMaxWidth(200);
+                detail.setStyle("-fx-text-fill: #0066cc; -fx-font-size: 9px;");
+                noteBox.getChildren().add(detail);
+
+                classSelectionBox.getChildren().add(noteBox);
+            }
+
+            for (String className : classDiscovery.getUnionClassList()) {
+                CheckBox cb = new CheckBox(truncateName(className, 25));
+                cb.setSelected(selectedClasses.contains(className));
+                cb.setTooltip(new Tooltip(className));
+                cb.setOnAction(e -> {
+                    if (cb.isSelected()) {
+                        if (!selectedClasses.contains(className)) {
+                            selectedClasses.add(className);
+                        }
+                    } else {
+                        selectedClasses.remove(className);
+                    }
+                });
+                classSelectionBox.getChildren().add(cb);
+            }
+        }
+    }
+
+    private void setAllImageCheckboxes(boolean selected) {
+        for (CheckBox cb : imageCheckboxes.values()) {
+            cb.setSelected(selected);
+        }
+        updateViewModeOptions();
+    }
+
+    private void setAllClassCheckboxes(boolean selected) {
+        for (var node : classSelectionBox.getChildren()) {
+            if (node instanceof CheckBox cb) {
+                cb.setSelected(selected);
+            }
+        }
+        selectedClasses.clear();
+        if (selected && classDiscovery != null) {
+            selectedClasses.addAll(classDiscovery.getUnionClassList());
+        }
+    }
+
+    private List<ProjectImageEntry<?>> getSelectedEntries() {
+        return imageCheckboxes.entrySet().stream()
+                .filter(e -> e.getValue().isSelected())
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Exports to CSV.
+     */
+    private void exportToCSV() {
+        if (projectResult == null) {
+            showWarning("No data to export. Run analysis first.");
+            return;
+        }
+
+        FileChooser fileChooser = new FileChooser();
+        fileChooser.setTitle("Export Project Confusion Matrix");
+        fileChooser.getExtensionFilters().add(
+                new FileChooser.ExtensionFilter("CSV Files", "*.csv"));
+
+        try {
+            File initialDir = project.getPath().getParent().toFile();
+            if (initialDir.isDirectory()) {
+                fileChooser.setInitialDirectory(initialDir);
+            }
+        } catch (Exception e) {
+            // Ignore
+        }
+
+        String projectName = project.getPath().getFileName().toString();
+        fileChooser.setInitialFileName(ProjectCSVExporter.generateFilename(projectName));
+
+        File file = fileChooser.showSaveDialog(stage);
+        if (file != null) {
+            if (ProjectCSVExporter.exportToCSV(projectResult, file, projectName, true)) {
+                statusLabel.setText("Exported to " + file.getName());
+            } else {
+                showWarning("Failed to export CSV. Check log for details.");
+            }
+        }
+    }
+
+    /**
+     * Prints console summary.
+     */
+    private void printConsoleSummary() {
+        if (projectResult == null) return;
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("\n========== PROJECT CONFUSION MATRIX ANALYSIS ==========\n");
+        sb.append(String.format("Images analyzed: %d\n", projectResult.getImageResults().size()));
+        sb.append(String.format("Images with valid data: %d\n", projectResult.getValidImageCount()));
+        sb.append(String.format("Outliers detected: %d\n", projectResult.getOutlierCount()));
+        sb.append(String.format("Analysis time: %d ms\n", projectResult.getAnalysisTimeMs()));
+        sb.append("\n");
+
+        MultiClassConfusionMatrix agg = projectResult.getAggregatedMatrix();
+        sb.append("--- AGGREGATED METRICS ---\n");
+        sb.append(String.format("Accuracy:          %.4f\n", agg.getOverallAccuracy()));
+        sb.append(String.format("Macro Precision:   %.4f\n", agg.getMacroPrecision()));
+        sb.append(String.format("Macro Recall:      %.4f\n", agg.getMacroRecall()));
+        sb.append(String.format("Macro Specificity: %.4f\n", agg.getMacroSpecificity()));
+        sb.append(String.format("Macro F1:          %.4f\n", agg.getMacroF1()));
+        sb.append("\n");
+
+        sb.append("--- PER-IMAGE SUMMARY ---\n");
+        sb.append(String.format("%-30s %8s %8s %8s %8s\n", "Image", "Acc", "F1", "Cells", "Outlier"));
+        for (ImageAnalysisResult imgResult : projectResult.getImageResults()) {
+            String name = imgResult.getImageName();
+            if (name.length() > 30) name = name.substring(0, 27) + "...";
+            sb.append(String.format("%-30s %8.4f %8.4f %8d %8s\n",
+                    name,
+                    imgResult.getMetric("accuracy"),
+                    imgResult.getMetric("f1"),
+                    imgResult.getLabeledCount(),
+                    imgResult.isOutlier() ? "*" : ""));
+        }
+
+        sb.append("========================================================\n");
+        logger.info(sb.toString());
+    }
+
+    private String truncateName(String name, int maxLength) {
+        if (name == null) return "";
+        if (name.length() <= maxLength) return name;
+        return name.substring(0, maxLength - 2) + "..";
+    }
+
+    private List<String> wrapText(String text, int maxCharsPerLine, int maxLines) {
+        List<String> lines = new ArrayList<>();
+        if (text == null || text.isEmpty()) {
+            lines.add("");
+            return lines;
+        }
+        if (text.length() <= maxCharsPerLine) {
+            lines.add(text);
+            return lines;
+        }
+
+        String remaining = text;
+        while (!remaining.isEmpty() && lines.size() < maxLines) {
+            if (remaining.length() <= maxCharsPerLine) {
+                lines.add(remaining);
+                break;
+            }
+
+            int breakPoint = maxCharsPerLine;
+            int colonPos = remaining.lastIndexOf(':', maxCharsPerLine);
+            int spacePos = remaining.lastIndexOf(' ', maxCharsPerLine);
+            int underscorePos = remaining.lastIndexOf('_', maxCharsPerLine);
+
+            if (colonPos > maxCharsPerLine / 3) {
+                breakPoint = colonPos + 1;
+            } else if (spacePos > maxCharsPerLine / 3) {
+                breakPoint = spacePos + 1;
+            } else if (underscorePos > maxCharsPerLine / 3) {
+                breakPoint = underscorePos + 1;
+            }
+
+            lines.add(remaining.substring(0, breakPoint).trim());
+            remaining = remaining.substring(breakPoint).trim();
+        }
+
+        if (!remaining.isEmpty() && lines.size() == maxLines) {
+            String lastLine = lines.get(lines.size() - 1);
+            lines.set(lines.size() - 1, truncateName(lastLine + " " + remaining, maxCharsPerLine));
+        }
+
+        return lines;
+    }
+
+    private static void showWarning(String message) {
+        Platform.runLater(() -> {
+            Alert alert = new Alert(Alert.AlertType.WARNING);
+            alert.setTitle("Warning");
+            alert.setHeaderText(null);
+            alert.setContentText(message);
+            alert.showAndWait();
+        });
+    }
+}

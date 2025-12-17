@@ -1,0 +1,383 @@
+# QuPath Extension: Confusion Matrix
+
+Interactive multi-class confusion matrix analysis for evaluating cell classifier performance in QuPath.
+
+## Overview
+
+This extension enables users to evaluate the accuracy of cell classification by comparing automated predictions against manually labeled ground truth points. It supports any number of classes, composite classifications, and provides comprehensive metrics for classifier validation.
+
+**Key Features:**
+- N x N confusion matrix for multi-class classification
+- **Single image and project-wide analysis modes**
+- Support for composite classifications (e.g., "Macrophage: FoxP3")
+- Automatic class discovery from cells and point annotations
+- Interactive cell selection - click matrix cells to highlight in QuPath
+- Comprehensive metrics (precision, recall, specificity, F1, accuracy)
+- **Statistical outlier detection** across project images
+- **Per-image breakdown** showing contribution to aggregated results
+- CSV export for external analysis
+- Verbose logging mode for detailed console output
+- Processing time display
+- Class mismatch warnings
+
+## Requirements
+
+- QuPath v0.6.0 or later
+- Detected cells with classifications
+- Point annotations as ground truth labels
+
+## Installation
+
+1. Download the latest release JAR from the [Releases](https://github.com/kgallik/QuPath_Confusion_Matrix_Extension/releases) page
+2. Drag and drop the JAR file onto the QuPath window, or copy it to your QuPath extensions folder
+
+---
+
+## Quick Start
+
+### Single Image Analysis
+1. **Detect cells** in your image (Analyze > Cell detection)
+2. **Classify cells** using a trained classifier
+3. **Add point annotations** inside cells as ground truth
+4. **Assign classifications** to points matching your cell classes
+5. **Run analysis**: Extensions > Confusion Matrix > Analyze Current Image...
+
+### Project-Wide Analysis
+1. **Prepare multiple images** with detected cells, classifications, and ground truth points
+2. **Open your project** in QuPath
+3. **Run analysis**: Extensions > Confusion Matrix > Analyze Project...
+4. **Select images** to include in the aggregated analysis
+5. **Review outliers** - images with poor performance are automatically highlighted
+
+---
+
+## Comprehensive User Guide
+
+### Preparing Your Data
+
+#### Cell Detection and Classification
+
+Before using the confusion matrix, you need:
+
+1. **Detected cells**: Run cell detection (Analyze > Cell detection) to segment cells in your image
+2. **Classified cells**: Apply a classifier to assign class labels to cells
+
+**Common classification approaches in QuPath:**
+- Object classifiers trained on cell measurements
+- Pixel classifiers with cell detection
+- Scripted classification based on marker intensity
+
+#### Creating Ground Truth Annotations
+
+Ground truth labels are created using **point annotations** placed inside cells:
+
+1. Select the **Points** annotation tool in QuPath
+2. Click inside cells to place point annotations
+3. Assign classifications to points that match your cell classes
+
+**Best practices for ground truth labeling:**
+- Place points clearly inside cells, not on boundaries
+- Use the same class names as your classifier output
+- Label a representative sample across all classes
+- Include difficult/ambiguous cases for realistic evaluation
+
+### Understanding Composite Classifications
+
+QuPath supports **composite classifications** using the colon separator, e.g.:
+- `Macrophage: FoxP3` (a Macrophage that is FoxP3 positive)
+- `Tumor: Ki67` (a Tumor cell that is Ki67 positive)
+- `Negative: CD8` (Negative for primary marker but CD8 positive)
+
+The extension handles these in two modes:
+
+**Full classification mode (default):**
+- Each unique composite name is treated as a separate class
+- `Macrophage: FoxP3` and `Negative: FoxP3` are different classes
+- Best for evaluating the complete classifier output
+
+**Split classification mode:**
+- Check "Split classes" to separate composite names into components
+- `Macrophage: FoxP3` becomes both "Macrophage" AND "FoxP3"
+- Useful for evaluating individual markers across cell types
+
+### The Dialog Interface
+
+#### Left Panel - Class Selection
+
+- **Checkboxes**: Select which classes to include in the analysis
+- **Select All / Select None**: Quick selection buttons
+- **Warnings**: Shows classes that exist only in cells OR only in points
+
+Classes shown are the **intersection** of cell classes and point annotation classes. If a class only appears in one, it will be listed in the warnings section.
+
+#### Center - Confusion Matrix
+
+The N x N matrix displays:
+- **Rows**: Actual (ground truth) classes
+- **Columns**: Predicted (classifier output) classes
+- **Cell values**: Count of objects in each category
+- **Diagonal cells** (blue/green): Correct predictions
+- **Off-diagonal cells** (red/yellow): Misclassifications
+
+**Interactions:**
+- **Hover** over cells to highlight them
+- **Click** any cell to select those objects in QuPath's viewer
+
+#### Right Panel - Metrics
+
+**Overall Metrics:**
+- **Accuracy**: (Correct predictions) / (Total predictions)
+- **Macro Precision**: Average precision across all classes
+- **Macro Recall**: Average recall across all classes
+- **Macro Specificity**: Average specificity across all classes
+- **Macro F1**: Average F1 score across all classes
+
+**Per-Class Metrics:**
+- **P (Precision)**: Of all predictions for this class, what fraction was correct?
+- **R (Recall)**: Of all actual instances of this class, what fraction was found?
+- **S (Specificity)**: Of all instances NOT in this class, what fraction was correctly identified as not this class?
+- **F1**: Harmonic mean of precision and recall
+
+**Data Summary:**
+- Total cells, labeled cells, unlabeled cells, and coverage percentage
+
+#### Bottom Bar
+
+- **Status**: Displays analysis status, cell counts, and processing time
+- **Split classes**: Toggle composite classification handling
+- **Verbose**: Enable detailed console logging with full metrics summary
+- **Refresh**: Re-analyze after changes to annotations
+- **Export CSV**: Save results to file
+- **Documentation**: Link to this guide
+
+### Exporting Results (Single Image)
+
+Click **Export CSV** to save:
+- Complete N x N confusion matrix with row/column totals
+- Per-class precision, recall, specificity, F1, and support counts
+- Overall metrics summary (accuracy, macro precision, recall, specificity, F1)
+- Data summary with cell counts and coverage
+
+The CSV file includes metadata (image name, date, number of classes) and is formatted for easy import into Excel, R, or Python.
+
+---
+
+## Project-Wide Analysis
+
+The project analysis mode allows you to evaluate classifier performance across multiple images simultaneously, identifying problematic images and computing aggregate statistics.
+
+### The Project Dialog Interface
+
+#### Left Panel
+
+**View Mode:**
+- **Aggregated (All Selected)**: Shows combined confusion matrix across all selected images
+- **Per-Image**: Select any analyzed image to view its individual confusion matrix
+
+**Image Selection:**
+- Checkboxes to include/exclude images from analysis
+- Outlier images are highlighted in red/orange based on severity
+- Hover over image names to see full path and outlier details
+
+**Outlier Detection:**
+- **Method**: Choose detection threshold (1.5 sigma, 2 sigma, 3 sigma, or IQR 1.5x)
+- **Metrics**: Select which metrics trigger outlier flagging (Accuracy, Precision, Recall, Specificity, F1)
+- Outliers are detected on the LOW end only (poor performance)
+
+**Class Selection:**
+- Shows union of all classes across all images
+- Some classes may not be present in all images
+
+#### Center - Confusion Matrix
+
+Same as single-image mode, but:
+- In aggregated view, values are summed across all selected images
+- **Click cells** to see per-image breakdown popup AND select cells in current viewer
+- Title indicates whether viewing aggregated or single-image data
+
+#### Right Panel
+
+**Aggregated Metrics:**
+- Overall and per-class metrics computed from summed matrix
+- Includes image count and outlier count
+
+**Per-Image Summary Table:**
+- Quick view of accuracy and F1 for each image
+- Outlier values highlighted in red
+- Cell counts per image
+
+### Outlier Detection
+
+Outlier detection helps identify images with anomalous performance that may indicate:
+- Problems with ground truth labeling
+- Unusual tissue or staining characteristics
+- Classifier generalization issues
+- Data quality problems
+
+**Detection Methods:**
+- **Z-score based**: Flags images with metrics more than N standard deviations below the mean
+- **IQR based**: Flags images below Q1 - 1.5*IQR (Tukey's method)
+
+Only low outliers are flagged (high accuracy is desirable, not anomalous).
+
+### Exporting Project Results
+
+Click **Export CSV** to save:
+- Aggregated confusion matrix with row/column totals
+- Aggregated per-class and overall metrics
+- Data summary with total images, cells, and coverage
+- Per-image summary table with metrics and outlier flags
+- Individual confusion matrices for each image
+
+### Class Handling Across Images
+
+The extension uses the **union** of all classes across selected images:
+- Classes present in any image are included
+- Images without certain classes contribute 0 to those matrix cells
+- This ensures all data is represented, even for rare classes
+
+### Future Enhancements
+
+**Result Caching**: Currently, analysis is re-run on each refresh. A future enhancement could cache per-image results and only re-analyze images whose annotations have changed. This would significantly improve performance for large projects with many images.
+
+---
+
+## Important Considerations for Cell Classification
+
+### Common Sources of Classification Error
+
+When evaluating classifier performance, be aware of these common issues:
+
+**Segmentation errors:**
+- Cells that are over-segmented (split into multiple objects)
+- Cells that are under-segmented (merged together)
+- Incorrect cell boundaries affecting measurement accuracy
+
+**Class imbalance:**
+- Rare classes may have poor representation in training data
+- Accuracy can be misleading when classes are highly imbalanced
+- Consider per-class metrics (precision, recall) for imbalanced data
+
+**Measurement variability:**
+- Staining intensity variations across the tissue
+- Focus quality differences in different regions
+- Autofluorescence or background signal
+
+**Annotation bias:**
+- Ground truth labels may be biased toward obvious/easy cases
+- Difficult cells may be systematically excluded
+- Inter-annotator variability in subjective classifications
+
+### Interpreting the Confusion Matrix
+
+**Diagonal dominance**: A good classifier shows high values on the diagonal and low values elsewhere.
+
+**Common patterns to look for:**
+- **Symmetric off-diagonal**: Classes that are confused with each other in both directions
+- **Asymmetric confusion**: Class A often mistaken for B, but not vice versa
+- **Single column of errors**: Many classes being predicted as one dominant class
+
+**Using the results:**
+- Identify which classes are most often confused
+- Examine misclassified cells by clicking on off-diagonal cells
+- Consider whether misclassifications are due to classifier issues or ambiguous biology
+
+### Statistical Considerations
+
+**Sample size:**
+- Small ground truth samples lead to unreliable metrics
+- Consider confidence intervals for metrics with small class counts
+- Rule of thumb: At least 30-50 examples per class for stable estimates
+
+**Coverage:**
+- Low coverage (% of cells with ground truth) may not represent the full dataset
+- Ensure ground truth sampling covers different regions and conditions
+
+**Cross-validation:**
+- For robust evaluation, use separate training and test data
+- The confusion matrix shows performance on labeled data only
+- Consider whether ground truth distribution matches overall data
+
+---
+
+## Background: Confusion Matrices in Image Analysis
+
+Confusion matrices are essential tools for evaluating classification performance in digital pathology and multiplex imaging. They help:
+
+- Identify systematic errors in classifier training
+- Compare different classification strategies
+- Validate classifiers before large-scale analysis
+- Communicate classifier performance to collaborators
+- Understand which classes are being confused with each other
+
+### Relevant Literature
+
+For more background on classifier validation in digital pathology:
+
+1. **Bankhead, P. et al. (2017).** QuPath: Open source software for digital pathology image analysis. *Scientific Reports*, 7:16878. [DOI: 10.1038/s41598-017-17204-5](https://doi.org/10.1038/s41598-017-17204-5)
+
+2. **Sokolova, M. & Lapalme, G. (2009).** A systematic analysis of performance measures for classification tasks. *Information Processing & Management*, 45(4):427-437. [DOI: 10.1016/j.ipm.2009.03.002](https://doi.org/10.1016/j.ipm.2009.03.002)
+
+3. **Powers, D.M.W. (2011).** Evaluation: From Precision, Recall and F-Measure to ROC, Informedness, Markedness & Correlation. *Journal of Machine Learning Technologies*, 2(1):37-63.
+
+---
+
+## Development
+
+### Building from Source
+
+```bash
+cd qupath-extension-confusion-matrix
+./gradlew build
+```
+
+The JAR will be created in `build/libs/`.
+
+### Project Structure
+
+```
+qupath-extension-confusion-matrix/
+├── src/main/java/qupath/ext/confusionmatrix/
+│   ├── ConfusionMatrixExtension.java       # Extension entry point
+│   ├── core/
+│   │   ├── ClassDiscovery.java             # Single-image class discovery
+│   │   ├── MultiClassConfusionMatrix.java  # N x N matrix data structure
+│   │   ├── OutlierDetector.java            # Statistical outlier detection
+│   │   └── ProjectClassDiscovery.java      # Project-wide class discovery
+│   ├── analysis/
+│   │   ├── ImageAnalysisResult.java        # Per-image analysis result
+│   │   ├── MultiClassAnalyzer.java         # Cell-to-point matching
+│   │   └── ProjectAnalysisResult.java      # Aggregated project result
+│   ├── export/
+│   │   ├── CSVExporter.java                # Single-image CSV export
+│   │   └── ProjectCSVExporter.java         # Project CSV export
+│   ├── preferences/
+│   │   └── CMPreferences.java              # Persistent settings
+│   └── ui/
+│       ├── ConfusionMatrixDialog.java      # Single-image dialog
+│       └── ProjectConfusionMatrixDialog.java  # Project analysis dialog
+└── src/main/resources/
+    └── qupath/ext/confusionmatrix/ui/strings.properties
+```
+
+---
+
+## Authors
+
+- **Michael Nelson** - [GitHub](https://github.com/MichaelSNelson)
+- **Kristin Gallik**
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
+
+## Acknowledgments
+
+- Built using patterns from the [QPSC project](https://github.com/MichaelSNelson/qupath-extension-qpsc)
+- Inspired by the need for interactive classifier validation in multiplex imaging workflows
+- Thanks to the QuPath community for their excellent documentation and examples
+
+## Support
+
+- **Issues**: [GitHub Issues](https://github.com/kgallik/QuPath_Confusion_Matrix_Extension/issues)
+- **Forum**: [image.sc](https://forum.image.sc/tag/qupath)
