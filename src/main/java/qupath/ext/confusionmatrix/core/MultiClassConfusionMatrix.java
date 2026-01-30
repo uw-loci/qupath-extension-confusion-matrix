@@ -594,6 +594,30 @@ public class MultiClassConfusionMatrix {
         return support;
     }
 
+    /**
+     * Creates a matrix from pre-computed counts only (no cell index tracking).
+     * Used internally by bootstrap resampling where only metrics are needed.
+     *
+     * @param classNames ordered list of class names
+     * @param counts N x N count matrix
+     * @param totalUnlabeled count of cells without ground truth
+     * @param totalCells total number of cells analyzed
+     * @return a new confusion matrix without cell index tracking
+     */
+    public static MultiClassConfusionMatrix fromCounts(
+            List<String> classNames, int[][] counts, int totalUnlabeled, int totalCells) {
+        int n = classNames.size();
+        List<List<List<Integer>>> emptyCellIndices = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            List<List<Integer>> row = new ArrayList<>();
+            for (int j = 0; j < n; j++) {
+                row.add(Collections.emptyList());
+            }
+            emptyCellIndices.add(row);
+        }
+        return new MultiClassConfusionMatrix(classNames, counts, emptyCellIndices, totalUnlabeled, totalCells);
+    }
+
     @Override
     public String toString() {
         return String.format("MultiClassConfusionMatrix[classes=%d, labeled=%d, unlabeled=%d, accuracy=%.3f]",

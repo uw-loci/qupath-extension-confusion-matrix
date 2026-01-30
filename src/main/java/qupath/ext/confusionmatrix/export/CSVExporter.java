@@ -2,6 +2,8 @@ package qupath.ext.confusionmatrix.export;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import qupath.ext.confusionmatrix.core.BootstrapAnalyzer;
+import qupath.ext.confusionmatrix.core.BootstrapResult;
 import qupath.ext.confusionmatrix.core.MultiClassConfusionMatrix;
 
 import java.io.BufferedWriter;
@@ -27,7 +29,7 @@ public class CSVExporter {
     }
 
     /**
-     * Exports the confusion matrix and metrics to a CSV file.
+     * Exports the confusion matrix and metrics to a CSV file (without bootstrap).
      *
      * @param matrix the confusion matrix to export
      * @param outputFile the output file
@@ -35,6 +37,21 @@ public class CSVExporter {
      * @return true if export was successful
      */
     public static boolean exportToCSV(MultiClassConfusionMatrix matrix, File outputFile, String imageName) {
+        return exportToCSV(matrix, outputFile, imageName, null);
+    }
+
+    /**
+     * Exports the confusion matrix and metrics to a CSV file, optionally including
+     * bootstrap confidence intervals.
+     *
+     * @param matrix the confusion matrix to export
+     * @param outputFile the output file
+     * @param imageName the name of the image being analyzed
+     * @param bootstrap optional bootstrap result (may be null)
+     * @return true if export was successful
+     */
+    public static boolean exportToCSV(MultiClassConfusionMatrix matrix, File outputFile,
+                                       String imageName, BootstrapResult bootstrap) {
         if (matrix == null || outputFile == null) {
             logger.warn("Cannot export: matrix or output file is null");
             return false;
@@ -127,6 +144,31 @@ public class CSVExporter {
             writer.write(String.format("Macro Specificity,%.4f", matrix.getMacroSpecificity()));
             writer.newLine();
             writer.newLine();
+
+            // Bootstrap confidence intervals section (optional)
+            if (bootstrap != null) {
+                writer.write("## BOOTSTRAP CONFIDENCE INTERVALS");
+                writer.newLine();
+                writer.write(String.format("# %d iterations, %.0f%% confidence level",
+                        bootstrap.getNumIterations(), bootstrap.getConfidenceLevel() * 100));
+                writer.newLine();
+                writer.write("Metric,Point Estimate,Lower CI,Upper CI,Std Error");
+                writer.newLine();
+
+                for (String metricKey : BootstrapAnalyzer.ALL_METRICS) {
+                    if (bootstrap.hasMetric(metricKey)) {
+                        double[] ci = bootstrap.getConfidenceInterval(metricKey);
+                        String displayName = BootstrapAnalyzer.METRIC_DISPLAY_NAMES.get(metricKey);
+                        writer.write(String.format("%s,%.4f,%.4f,%.4f,%.4f",
+                                escapeCSV(displayName),
+                                bootstrap.getPointEstimate(metricKey),
+                                ci[0], ci[1],
+                                bootstrap.getStandardError(metricKey)));
+                        writer.newLine();
+                    }
+                }
+                writer.newLine();
+            }
 
             // Data summary section
             writer.write("## DATA SUMMARY");

@@ -20,6 +20,8 @@ import javafx.stage.Stage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.confusionmatrix.analysis.MultiClassAnalyzer;
+import qupath.ext.confusionmatrix.core.BootstrapAnalyzer;
+import qupath.ext.confusionmatrix.core.BootstrapResult;
 import qupath.ext.confusionmatrix.core.ClassDiscovery;
 import qupath.ext.confusionmatrix.core.MultiClassConfusionMatrix;
 import qupath.ext.confusionmatrix.export.CSVExporter;
@@ -86,7 +88,11 @@ public class ConfusionMatrixDialog {
     private CheckBox splitClassesCheckBox;
     private CheckBox allDetectionsCheckBox;
     private CheckBox verboseLoggingCheckBox;
+    private CheckBox bootstrapCheckBox;
     private QuPathGUI qupath;
+
+    // Bootstrap state
+    private BootstrapResult bootstrapResult;
 
     // Timing
     private long analysisStartTime;
@@ -293,6 +299,22 @@ public class ConfusionMatrixDialog {
                 "When checked, detailed analysis results\n" +
                 "will be printed to the QuPath log."));
 
+        // Bootstrap CIs checkbox
+        bootstrapCheckBox = new CheckBox("Bootstrap CIs");
+        bootstrapCheckBox.setSelected(false);
+        bootstrapCheckBox.setTooltip(new Tooltip(
+                "Compute bootstrap confidence intervals by resampling\n" +
+                "ground truth annotations with replacement (N=1000 iterations).\n" +
+                "Shows how stable metric values are given the sample."));
+        bootstrapCheckBox.setOnAction(e -> {
+            if (bootstrapCheckBox.isSelected()) {
+                runBootstrap();
+            } else {
+                bootstrapResult = null;
+                updateMetrics();
+            }
+        });
+
         // Refresh button
         Button refreshButton = new Button("Refresh");
         refreshButton.setOnAction(e -> {
@@ -322,7 +344,8 @@ public class ConfusionMatrixDialog {
         Button closeButton = new Button("Close");
         closeButton.setOnAction(e -> stage.close());
 
-        box.getChildren().addAll(statusLabel, spacer, splitClassesCheckBox, allDetectionsCheckBox, verboseLoggingCheckBox, refreshButton, exportButton, helpLink, closeButton);
+        box.getChildren().addAll(statusLabel, spacer, splitClassesCheckBox, allDetectionsCheckBox,
+                verboseLoggingCheckBox, bootstrapCheckBox, refreshButton, exportButton, helpLink, closeButton);
         return box;
     }
 
@@ -585,6 +608,9 @@ public class ConfusionMatrixDialog {
         // Calculate duration
         lastAnalysisDuration = System.currentTimeMillis() - analysisStartTime;
 
+        // Clear stale bootstrap results
+        bootstrapResult = null;
+
         if (currentMatrix == null || !currentMatrix.hasLabeledData()) {
             drawNoDataMessage();
             statusLabel.setText("No labeled data found for selected classes");
@@ -597,9 +623,80 @@ public class ConfusionMatrixDialog {
             if (verboseLoggingCheckBox != null && verboseLoggingCheckBox.isSelected()) {
                 printConsoleSummary();
             }
+
+            // Re-run bootstrap if enabled
+            if (bootstrapCheckBox != null && bootstrapCheckBox.isSelected()) {
+                runBootstrap();
+            }
         }
 
         updateMetrics();
+    }
+
+    /**
+     * Runs bootstrap analysis on a background thread.
+     */
+    private void runBootstrap() {
+        if (currentMatrix == null || !currentMatrix.hasLabeledData()) {
+            statusLabel.setText("No data for bootstrap analysis");
+            bootstrapCheckBox.setSelected(false);
+            return;
+        }
+
+        statusLabel.setText("Computing bootstrap CIs...");
+        bootstrapCheckBox.setDisable(true);
+
+        int iterations = CMPreferences.getBootstrapIterations();
+        double confidence = CMPreferences.getBootstrapConfidence();
+        MultiClassConfusionMatrix matrixCopy = currentMatrix;
+
+        javafx.concurrent.Task<BootstrapResult> task = new javafx.concurrent.Task<>() {
+            @Override
+            protected BootstrapResult call() {
+                BootstrapAnalyzer analyzer = new BootstrapAnalyzer(iterations, confidence);
+                return analyzer.analyze(matrixCopy);
+            }
+        };
+
+        task.setOnSucceeded(e -> {
+            bootstrapResult = task.getValue();
+            bootstrapCheckBox.setDisable(false);
+            updateMetrics();
+            statusLabel.setText(String.format("Bootstrap complete: %d iterations, %.0f%% CI",
+                    iterations, confidence * 100));
+
+            // Re-print console summary if verbose is on
+            if (verboseLoggingCheckBox != null && verboseLoggingCheckBox.isSelected()) {
+                printConsoleSummary();
+            }
+        });
+
+        task.setOnFailed(e -> {
+            bootstrapCheckBox.setDisable(false);
+            statusLabel.setText("Bootstrap failed");
+            logger.error("Bootstrap analysis failed", task.getException());
+        });
+
+        Thread thread = new Thread(task);
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /**
+     * Formats a metric value with optional bootstrap confidence interval.
+     *
+     * @param metricKey the bootstrap metric key
+     * @param value the point estimate value
+     * @return formatted string, e.g. "0.847 (0.812 - 0.879)" or just "0.847"
+     */
+    private String formatMetricWithCI(String metricKey, double value) {
+        if (bootstrapResult != null && bootstrapResult.hasMetric(metricKey)) {
+            double[] ci = bootstrapResult.getConfidenceInterval(metricKey);
+            if (ci != null) {
+                return String.format("%.3f (%.3f - %.3f)", value, ci[0], ci[1]);
+            }
+        }
+        return String.format("%.3f", value);
     }
 
     /**
@@ -635,6 +732,27 @@ public class ConfusionMatrixDialog {
         sb.append(String.format("Macro Specificity: %.4f\n", currentMatrix.getMacroSpecificity()));
         sb.append(String.format("Macro F1:          %.4f\n", currentMatrix.getMacroF1()));
         sb.append("\n");
+
+        // Bootstrap confidence intervals
+        if (bootstrapResult != null) {
+            sb.append("--- BOOTSTRAP CONFIDENCE INTERVALS ---\n");
+            sb.append(String.format("# %d iterations, %.0f%% CI\n",
+                    bootstrapResult.getNumIterations(), bootstrapResult.getConfidenceLevel() * 100));
+            sb.append(String.format("%-20s %10s %12s %10s\n", "Metric", "Estimate", "CI", "Std Error"));
+            for (String metricKey : BootstrapAnalyzer.ALL_METRICS) {
+                if (bootstrapResult.hasMetric(metricKey)) {
+                    double[] ci = bootstrapResult.getConfidenceInterval(metricKey);
+                    String displayName = BootstrapAnalyzer.METRIC_DISPLAY_NAMES.get(metricKey);
+                    if (displayName.length() > 20) displayName = displayName.substring(0, 17) + "...";
+                    sb.append(String.format("%-20s %10.4f  [%.4f, %.4f] %10.4f\n",
+                            displayName,
+                            bootstrapResult.getPointEstimate(metricKey),
+                            ci[0], ci[1],
+                            bootstrapResult.getStandardError(metricKey)));
+                }
+            }
+            sb.append("\n");
+        }
 
         // Data summary
         sb.append("--- DATA SUMMARY ---\n");
@@ -905,7 +1023,8 @@ public class ConfusionMatrixDialog {
         metricsBox.getChildren().add(overallHeader);
 
         // Primary recommended metrics (Metrics Reloaded)
-        addMetricRowWithTooltip("Balanced Accuracy", String.format("%.3f", currentMatrix.getBalancedAccuracy()),
+        addMetricRowWithTooltip("Balanced Accuracy",
+                formatMetricWithCI(BootstrapAnalyzer.BALANCED_ACCURACY, currentMatrix.getBalancedAccuracy()),
                 "Balanced Accuracy = average of per-class Recall (sensitivity).\n\n" +
                 "Why use it?\n" +
                 "- Treats all classes equally regardless of size\n" +
@@ -913,7 +1032,8 @@ public class ConfusionMatrixDialog {
                 "  both contribute equally to Balanced Accuracy\n" +
                 "- Robust to class imbalance (recommended by Metrics Reloaded)\n\n" +
                 "Interpretation: 0.5 = random guessing, 1.0 = perfect");
-        addMetricRowWithTooltip("MCC", String.format("%.3f", currentMatrix.getMatthewsCorrelationCoefficient()),
+        addMetricRowWithTooltip("MCC",
+                formatMetricWithCI(BootstrapAnalyzer.MCC, currentMatrix.getMatthewsCorrelationCoefficient()),
                 "Matthews Correlation Coefficient (MCC)\n\n" +
                 "Considered one of the most reliable single metrics for classification.\n" +
                 "Uses all four confusion matrix quadrants (TP, TN, FP, FN).\n\n" +
@@ -922,7 +1042,8 @@ public class ConfusionMatrixDialog {
                 " 0 = no better than random\n" +
                 "-1 = total disagreement (predictions are inverted)\n\n" +
                 "Advantage: Works well even with imbalanced classes.");
-        addMetricRowWithTooltip("Cohen's Kappa", String.format("%.3f", currentMatrix.getCohensKappa()),
+        addMetricRowWithTooltip("Cohen's Kappa",
+                formatMetricWithCI(BootstrapAnalyzer.COHENS_KAPPA, currentMatrix.getCohensKappa()),
                 "Cohen's Kappa measures agreement corrected for chance.\n\n" +
                 "Answers: 'How much better is the classifier than random guessing?'\n\n" +
                 "Interpretation (Landis & Koch):\n" +
@@ -940,14 +1061,16 @@ public class ConfusionMatrixDialog {
         macroHeader.setFont(Font.font("Arial", FontWeight.BOLD, 12));
         metricsBox.getChildren().add(macroHeader);
 
-        addMetricRowWithTooltip("Macro Precision", String.format("%.3f", currentMatrix.getMacroPrecision()),
+        addMetricRowWithTooltip("Macro Precision",
+                formatMetricWithCI(BootstrapAnalyzer.MACRO_PRECISION, currentMatrix.getMacroPrecision()),
                 "Macro Precision = unweighted average of per-class Precision.\n\n" +
                 "Precision answers: 'When the classifier predicts class X,\n" +
                 "how often is it correct?'\n\n" +
                 "Precision = TP / (TP + FP)\n\n" +
                 "Low precision means many false positives (false alarms).\n" +
                 "Important when false alarms are costly (e.g., unnecessary treatments).");
-        addMetricRowWithTooltip("Macro Recall", String.format("%.3f", currentMatrix.getMacroRecall()),
+        addMetricRowWithTooltip("Macro Recall",
+                formatMetricWithCI(BootstrapAnalyzer.MACRO_RECALL, currentMatrix.getMacroRecall()),
                 "Macro Recall = unweighted average of per-class Recall.\n" +
                 "(This equals Balanced Accuracy)\n\n" +
                 "Recall answers: 'Of all actual class X samples,\n" +
@@ -955,13 +1078,14 @@ public class ConfusionMatrixDialog {
                 "Recall = TP / (TP + FN)\n\n" +
                 "Low recall means many false negatives (missed detections).\n" +
                 "Critical when missing cases is dangerous (e.g., missed tumors).");
-        addMetricRowWithF1Warning("Macro F1", String.format("%.3f", currentMatrix.getMacroF1()));
+        addMetricRowWithF1Warning("Macro F1",
+                formatMetricWithCI(BootstrapAnalyzer.MACRO_F1, currentMatrix.getMacroF1()));
 
         metricsBox.getChildren().add(new Separator());
 
         // Overall Accuracy (with warning if imbalanced)
         Label accLabel = new Label("Overall Accuracy");
-        Label accValue = new Label(String.format("%.3f", currentMatrix.getOverallAccuracy()));
+        Label accValue = new Label(formatMetricWithCI(BootstrapAnalyzer.ACCURACY, currentMatrix.getOverallAccuracy()));
         accValue.setStyle("-fx-font-weight: bold;");
         HBox accRow = new HBox(10, accLabel, accValue);
         accLabel.setMinWidth(120);
@@ -1341,7 +1465,7 @@ public class ConfusionMatrixDialog {
 
         File file = fileChooser.showSaveDialog(parentStage);
         if (file != null) {
-            if (CSVExporter.exportToCSV(currentMatrix, file, imageName)) {
+            if (CSVExporter.exportToCSV(currentMatrix, file, imageName, bootstrapResult)) {
                 statusLabel.setText("Exported to " + file.getName());
                 logger.info("Exported confusion matrix to {}", file.getAbsolutePath());
             } else {

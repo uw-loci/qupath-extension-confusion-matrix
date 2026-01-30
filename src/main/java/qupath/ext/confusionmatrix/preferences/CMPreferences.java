@@ -2,6 +2,7 @@ package qupath.ext.confusionmatrix.preferences;
 
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.DoubleProperty;
+import javafx.beans.property.IntegerProperty;
 import javafx.beans.property.StringProperty;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,8 @@ public class CMPreferences {
     private static final boolean DEFAULT_APPLY_TO_ALL_DETECTIONS = false;
     private static final double DEFAULT_DIALOG_WIDTH = 900.0;
     private static final double DEFAULT_DIALOG_HEIGHT = 700.0;
+    private static final int DEFAULT_BOOTSTRAP_ITERATIONS = 1000;
+    private static final double DEFAULT_BOOTSTRAP_CONFIDENCE = 0.95;
 
     // Properties - initialized on first call to installPreferences()
     private static StringProperty positiveClassProperty;
@@ -36,6 +39,8 @@ public class CMPreferences {
     private static BooleanProperty applyToAllDetectionsProperty;
     private static DoubleProperty dialogWidthProperty;
     private static DoubleProperty dialogHeightProperty;
+    private static IntegerProperty bootstrapIterationsProperty;
+    private static DoubleProperty bootstrapConfidenceProperty;
 
     private CMPreferences() {
         // Utility class - prevent instantiation
@@ -65,6 +70,12 @@ public class CMPreferences {
 
         dialogHeightProperty = PathPrefs.createPersistentPreference(
                 PREFIX + "dialogHeight", DEFAULT_DIALOG_HEIGHT);
+
+        bootstrapIterationsProperty = PathPrefs.createPersistentPreference(
+                PREFIX + "bootstrapIterations", DEFAULT_BOOTSTRAP_ITERATIONS);
+
+        bootstrapConfidenceProperty = PathPrefs.createPersistentPreference(
+                PREFIX + "bootstrapConfidence", DEFAULT_BOOTSTRAP_CONFIDENCE);
 
         logger.info("Confusion Matrix preferences installed");
     }
@@ -154,6 +165,36 @@ public class CMPreferences {
     public static void setDialogHeight(double height) {
         if (dialogHeightProperty != null) {
             dialogHeightProperty.set(height);
+        }
+    }
+
+    // === Bootstrap preferences ===
+
+    public static IntegerProperty bootstrapIterationsProperty() {
+        return bootstrapIterationsProperty;
+    }
+
+    public static DoubleProperty bootstrapConfidenceProperty() {
+        return bootstrapConfidenceProperty;
+    }
+
+    public static int getBootstrapIterations() {
+        return bootstrapIterationsProperty != null ? bootstrapIterationsProperty.get() : DEFAULT_BOOTSTRAP_ITERATIONS;
+    }
+
+    public static void setBootstrapIterations(int iterations) {
+        if (bootstrapIterationsProperty != null) {
+            bootstrapIterationsProperty.set(iterations);
+        }
+    }
+
+    public static double getBootstrapConfidence() {
+        return bootstrapConfidenceProperty != null ? bootstrapConfidenceProperty.get() : DEFAULT_BOOTSTRAP_CONFIDENCE;
+    }
+
+    public static void setBootstrapConfidence(double confidence) {
+        if (bootstrapConfidenceProperty != null) {
+            bootstrapConfidenceProperty.set(confidence);
         }
     }
 
