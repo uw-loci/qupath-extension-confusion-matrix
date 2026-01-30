@@ -26,6 +26,7 @@ import qupath.ext.confusionmatrix.core.ClassDiscovery;
 import qupath.ext.confusionmatrix.core.MultiClassConfusionMatrix;
 import qupath.ext.confusionmatrix.export.CSVExporter;
 import qupath.ext.confusionmatrix.preferences.CMPreferences;
+import qupath.ext.confusionmatrix.probability.ProbabilityTabBuilder;
 import qupath.lib.gui.QuPathGUI;
 import qupath.lib.gui.viewer.QuPathViewer;
 import qupath.lib.images.ImageData;
@@ -125,9 +126,9 @@ public class ConfusionMatrixDialog {
         stage.initModality(Modality.NONE);
         stage.setTitle("Confusion Matrix - Multi-Class Analysis");
 
-        // Main layout: horizontal split
-        BorderPane root = new BorderPane();
-        root.setPadding(new Insets(10));
+        // Main layout: horizontal split (classification metrics content)
+        BorderPane classificationContent = new BorderPane();
+        classificationContent.setPadding(new Insets(10));
 
         // Left panel: class selection and warnings
         VBox leftPanel = createLeftPanel();
@@ -153,12 +154,12 @@ public class ConfusionMatrixDialog {
         HBox.setHgrow(canvasScroll, Priority.ALWAYS);
         centerRight.getChildren().addAll(canvasScroll, metricsScroll);
 
-        root.setLeft(leftScroll);
-        root.setCenter(centerRight);
+        classificationContent.setLeft(leftScroll);
+        classificationContent.setCenter(centerRight);
 
         // Bottom: status and buttons
         HBox bottomBox = createBottomBar(stage);
-        root.setBottom(bottomBox);
+        classificationContent.setBottom(bottomBox);
 
         // Initialize with all matching classes selected
         if (classDiscovery != null && classDiscovery.hasMatchingClasses()) {
@@ -170,7 +171,15 @@ public class ConfusionMatrixDialog {
 
         updateWarnings();
 
-        Scene scene = new Scene(root, CMPreferences.getDialogWidth(), CMPreferences.getDialogHeight());
+        // Wrap in TabPane with classification tab and probability tab
+        Tab classificationTab = new Tab("Classification Metrics", classificationContent);
+        classificationTab.setClosable(false);
+
+        Tab probabilityTab = ProbabilityTabBuilder.createTab(qupath, imageData);
+
+        TabPane tabPane = new TabPane(classificationTab, probabilityTab);
+
+        Scene scene = new Scene(tabPane, CMPreferences.getDialogWidth(), CMPreferences.getDialogHeight());
         stage.setScene(scene);
 
         stage.setOnCloseRequest(e -> {

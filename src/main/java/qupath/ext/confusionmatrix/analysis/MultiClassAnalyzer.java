@@ -67,6 +67,91 @@ public class MultiClassAnalyzer {
     }
 
     /**
+     * Builds a ground truth map linking each cell/detection to its ground truth class name.
+     * <p>
+     * This method extracts the spatial matching logic that links point annotations
+     * (ground truth labels) to their containing cells/detections. Each cell that
+     * contains a classified point annotation is mapped to the class name of that point.
+     *
+     * @param imageData           the image data containing cells and annotations
+     * @param selectedClasses     ordered list of class names to include
+     * @param splitClassifications if true, multi-part classifications are split into components
+     * @param useAllDetections    if true, all detection objects are considered; otherwise only cells
+     * @return map from PathObject to its ground truth class name, empty if no matches found
+     */
+    public static Map<PathObject, String> buildGroundTruthMap(
+            ImageData<BufferedImage> imageData,
+            List<String> selectedClasses,
+            boolean splitClassifications,
+            boolean useAllDetections) {
+
+        Map<PathObject, String> groundTruthMap = new LinkedHashMap<>();
+
+        if (imageData == null || selectedClasses.isEmpty()) {
+            return groundTruthMap;
+        }
+
+        PathObjectHierarchy hierarchy = imageData.getHierarchy();
+
+        // Get all cell/detection objects
+        List<PathObject> cells = new ArrayList<>(useAllDetections
+                ? hierarchy.getDetectionObjects()
+                : hierarchy.getCellObjects());
+        if (cells.isEmpty()) {
+            return groundTruthMap;
+        }
+
+        // Build class name set for lookup
+        Set<String> selectedClassSet = new HashSet<>(selectedClasses);
+
+        // Track which cells have already been labeled (first label wins)
+        Set<PathObject> labeledCells = new HashSet<>();
+
+        // Get point annotations
+        List<PathObject> pointAnnotations = hierarchy.getAnnotationObjects().stream()
+                .filter(obj -> obj.getROI() != null && obj.getROI().isPoint())
+                .toList();
+
+        for (PathObject annotation : pointAnnotations) {
+            ROI roi = annotation.getROI();
+            PathClass pathClass = annotation.getPathClass();
+
+            // Get class name(s) based on split mode
+            Set<String> classNames = ClassDiscovery.getAllClassNames(pathClass, splitClassifications);
+
+            // Find which of our selected classes match
+            String gtClassName = null;
+            for (String className : classNames) {
+                if (selectedClassSet.contains(className)) {
+                    gtClassName = className;
+                    break;
+                }
+            }
+
+            if (gtClassName == null) {
+                continue;
+            }
+
+            // For each point in this annotation
+            for (var point : roi.getAllPoints()) {
+                Collection<PathObject> objectsAtPoint = PathObjectTools.getObjectsForLocation(
+                        hierarchy, point.getX(), point.getY(), 0, 0, -1);
+
+                for (PathObject obj : objectsAtPoint) {
+                    boolean isMatch = useAllDetections ? obj.isDetection() : obj.isCell();
+                    if (isMatch && !labeledCells.contains(obj)) {
+                        groundTruthMap.put(obj, gtClassName);
+                        labeledCells.add(obj);
+                        break;
+                    }
+                }
+            }
+        }
+
+        return groundTruthMap;
+    }
+
+    /**
      * Analyzes cells against point annotations to build a multi-class confusion matrix.
      *
      * @param imageData the image data containing cells and annotations
@@ -96,64 +181,41 @@ public class MultiClassAnalyzer {
         String objectType = useAllDetections ? "detections" : "cells";
         logger.info("Analyzing {} {} for {} classes (split={})", cells.size(), objectType, selectedClasses.size(), splitClassifications);
 
+        // Build ground truth using the shared static method
+        Map<PathObject, String> groundTruthMap = buildGroundTruthMap(
+                imageData, selectedClasses, splitClassifications, useAllDetections);
+
+        if (groundTruthMap.isEmpty()) {
+            // Check if the issue is no point annotations at all
+            boolean hasPoints = hierarchy.getAnnotationObjects().stream()
+                    .anyMatch(obj -> obj.getROI() != null && obj.getROI().isPoint());
+            if (!hasPoints) {
+                logger.warn("No point annotations found");
+            } else {
+                logger.warn("No ground truth matches found for selected classes");
+            }
+            return null;
+        }
+
         // Build class name to index map
         Map<String, Integer> classIndex = new HashMap<>();
         for (int i = 0; i < selectedClasses.size(); i++) {
             classIndex.put(selectedClasses.get(i), i);
         }
 
-        // Get point annotations and extract individual points
-        List<PathObject> pointAnnotations = hierarchy.getAnnotationObjects().stream()
-                .filter(obj -> obj.getROI() != null && obj.getROI().isPoint())
-                .toList();
-
-        if (pointAnnotations.isEmpty()) {
-            logger.warn("No point annotations found");
-            return null;
-        }
-
-        // Build ground truth map: cell index -> class index (-1 if unlabeled)
+        // Convert groundTruthMap to index-based array for matrix construction
         int[] groundTruth = new int[cells.size()];
         Arrays.fill(groundTruth, -1);
 
         int labeledCount = 0;
-        for (PathObject annotation : pointAnnotations) {
-            ROI roi = annotation.getROI();
-            PathClass pathClass = annotation.getPathClass();
-
-            // Get class name(s) based on split mode
-            Set<String> classNames = ClassDiscovery.getAllClassNames(pathClass, splitClassifications);
-
-            // Find which of our selected classes match
-            Integer gtClassIdx = null;
-            for (String className : classNames) {
-                gtClassIdx = classIndex.get(className);
-                if (gtClassIdx != null) {
-                    break; // Use the first matching class
-                }
-            }
-
-            if (gtClassIdx == null) {
-                continue; // No matching class in our selected classes
-            }
-
-            // For each point in this annotation
-            for (var point : roi.getAllPoints()) {
-                // Find containing cell using spatial query
-                Collection<PathObject> objectsAtPoint = PathObjectTools.getObjectsForLocation(
-                        hierarchy, point.getX(), point.getY(), 0, 0, -1);
-
-                for (PathObject obj : objectsAtPoint) {
-                    // Check if object matches our criteria (cell or any detection)
-                    boolean isMatch = useAllDetections ? obj.isDetection() : obj.isCell();
-                    if (isMatch) {
-                        int cellIdx = cells.indexOf(obj);
-                        if (cellIdx >= 0 && groundTruth[cellIdx] == -1) {
-                            groundTruth[cellIdx] = gtClassIdx;
-                            labeledCount++;
-                        }
-                        break;
-                    }
+        for (int cellIdx = 0; cellIdx < cells.size(); cellIdx++) {
+            PathObject cell = cells.get(cellIdx);
+            String gtClass = groundTruthMap.get(cell);
+            if (gtClass != null) {
+                Integer idx = classIndex.get(gtClass);
+                if (idx != null) {
+                    groundTruth[cellIdx] = idx;
+                    labeledCount++;
                 }
             }
         }
