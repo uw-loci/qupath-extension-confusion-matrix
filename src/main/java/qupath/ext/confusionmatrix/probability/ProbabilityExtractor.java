@@ -13,6 +13,7 @@ import qupath.opencv.ml.objects.features.FeatureExtractor;
 
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Field;
+import java.nio.FloatBuffer;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -245,25 +246,16 @@ public final class ProbabilityExtractor {
             logger.info("Extracting features for {} objects ({} features, {} classes)",
                     nObjects, nFeatures, k);
 
-            // Extract features into a float array
-            float[] featureBuffer = new float[nObjects * nFeatures];
-            featureExtractor.extractFeatures(imageData, objects, featureBuffer);
-
-            // 5. Create OpenCV Mat for samples and predict with probabilities
+            // 5. Create OpenCV Mat for samples, extract features directly into it, and predict
             Map<PathObject, double[]> probMap = new LinkedHashMap<>();
 
             try (Mat samples = new Mat(nObjects, nFeatures, org.bytedeco.opencv.global.opencv_core.CV_32F);
                  Mat results = new Mat();
                  Mat probabilities = new Mat()) {
 
-                // Fill samples Mat from feature buffer
-                var samplesIndexer = samples.createIndexer();
-                for (int i = 0; i < nObjects; i++) {
-                    for (int j = 0; j < nFeatures; j++) {
-                        samplesIndexer.putDouble(new long[]{i, j}, featureBuffer[i * nFeatures + j]);
-                    }
-                }
-                samplesIndexer.close();
+                // Extract features directly into the Mat's FloatBuffer
+                FloatBuffer featureBuffer = samples.createBuffer();
+                featureExtractor.extractFeatures(imageData, objects, featureBuffer);
 
                 // Call predict with probabilities flag
                 // StatModel.RAW_OUTPUT = 0, StatModel.COMPRESSED_INPUT = 1, etc.
