@@ -28,3 +28,4 @@ Thumbs.db
 # Local releases folder (for JAR uploads)
 releases/*
 !releases/.gitkeep
+codemap/
