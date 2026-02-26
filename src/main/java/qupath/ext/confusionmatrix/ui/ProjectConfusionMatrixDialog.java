@@ -498,7 +498,7 @@ public class ProjectConfusionMatrixDialog {
                 runAnalysis();
             } else {
                 statusLabel.setText("No matching classes found across project");
-                drawNoDataMessage("No classes found in both cells and points across any image.");
+                drawNoDataMessage("No classes found in both cells and annotations across any image.");
             }
         });
 
@@ -1059,7 +1059,7 @@ public class ProjectConfusionMatrixDialog {
         nHeader.setTooltip(new Tooltip(
                 "N = Sample count (ground truth instances)\n\n" +
                 "The number of cells actually belonging to this class\n" +
-                "(based on point annotation labels).\n\n" +
+                "(based on ground truth annotation labels).\n\n" +
                 "Important: Classes with N < 30 may have unreliable metrics\n" +
                 "(highlighted in orange when detected)."));
         Label pHeader = createBoldLabel("P");

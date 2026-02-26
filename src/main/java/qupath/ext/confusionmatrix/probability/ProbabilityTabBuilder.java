@@ -180,8 +180,9 @@ public final class ProbabilityTabBuilder {
                         Platform.runLater(() -> {
                             statusLabel.setText("No ground truth found.");
                             showAlert(Alert.AlertType.INFORMATION, "No Ground Truth",
-                                    "No ground truth found. Add point annotations\n" +
-                                    "with class labels to compute probability metrics.");
+                                    "No ground truth found. Add ground truth annotations\n" +
+                                    "(points or classified regions) with class labels\n" +
+                                    "to compute probability metrics.");
                             extractButton.setDisable(false);
                             browseButton.setDisable(false);
                         });

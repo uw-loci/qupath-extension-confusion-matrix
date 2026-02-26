@@ -107,7 +107,7 @@ public class ConfusionMatrixDialog {
     public static void showDialog(QuPathGUI qupath) {
         ImageData<BufferedImage> imageData = qupath.getImageData();
         if (imageData == null) {
-            showWarning("No image is currently open. Please open an image with cells and point annotations.");
+            showWarning("No image is currently open. Please open an image with cells and ground truth annotations.");
             return;
         }
 
@@ -203,7 +203,7 @@ public class ConfusionMatrixDialog {
         header.setFont(Font.font("Arial", FontWeight.BOLD, 14));
 
         // Instructions
-        Label instructions = new Label("Select classes to include in the matrix.\nOnly classes in both cells and points are shown.");
+        Label instructions = new Label("Select classes to include in the matrix.\nOnly classes in both cells and annotations are shown.");
         instructions.setWrapText(true);
         instructions.setStyle("-fx-font-style: italic; -fx-text-fill: #666;");
 
@@ -560,19 +560,19 @@ public class ConfusionMatrixDialog {
         }
 
         // Point-only classes
-        if (!classDiscovery.getPointOnlyClasses().isEmpty()) {
+        if (!classDiscovery.getGroundTruthOnlyClasses().isEmpty()) {
             if (hasWarnings) {
                 warningBox.getChildren().add(new Separator());
             }
             hasWarnings = true;
 
-            Label label = new Label("Classes only in points (no predictions):");
+            Label label = new Label("Classes only in annotations (no predictions):");
             label.setWrapText(true);
             label.setMaxWidth(200);
             label.setStyle("-fx-font-weight: bold; -fx-text-fill: #996600;");
             warningBox.getChildren().add(label);
 
-            for (String cls : classDiscovery.getPointOnlyClasses()) {
+            for (String cls : classDiscovery.getGroundTruthOnlyClasses()) {
                 Label item = new Label("  - " + cls);
                 item.setWrapText(true);
                 item.setMaxWidth(200);
@@ -582,7 +582,7 @@ public class ConfusionMatrixDialog {
         }
 
         if (!hasWarnings) {
-            Label allGood = new Label("All classes match between cells and point annotations.");
+            Label allGood = new Label("All classes match between cells and annotations.");
             allGood.setWrapText(true);
             allGood.setMaxWidth(200);
             allGood.setStyle("-fx-text-fill: #060;");
@@ -984,7 +984,7 @@ public class ConfusionMatrixDialog {
 
             gc.setFont(Font.font("Arial", FontWeight.NORMAL, 12));
             gc.setFill(Color.DARKGRAY);
-            gc.fillText("Point annotations and cells must have", width / 2, 140);
+            gc.fillText("Ground truth annotations and cells must have", width / 2, 140);
             gc.fillText("at least one class in common.", width / 2, 160);
 
             if (classDiscovery != null) {
@@ -995,8 +995,8 @@ public class ConfusionMatrixDialog {
                     gc.fillText("Cell classes: " + classDiscovery.getCellClasses(), width / 2, y);
                     y += 25;
                 }
-                if (!classDiscovery.getPointClasses().isEmpty()) {
-                    gc.fillText("Point classes: " + classDiscovery.getPointClasses(), width / 2, y);
+                if (!classDiscovery.getGroundTruthClasses().isEmpty()) {
+                    gc.fillText("Ground truth classes: " + classDiscovery.getGroundTruthClasses(), width / 2, y);
                 }
             }
         } else if (selectedClasses.isEmpty()) {
@@ -1008,7 +1008,7 @@ public class ConfusionMatrixDialog {
             gc.fillText("No Labeled Data Found", width / 2, 100);
             gc.setFont(Font.font("Arial", FontWeight.NORMAL, 12));
             gc.setFill(Color.DARKGRAY);
-            gc.fillText("No point annotations were found inside cells", width / 2, 140);
+            gc.fillText("No ground truth annotations were found matching cells", width / 2, 140);
             gc.fillText("for the selected classes.", width / 2, 160);
         }
     }
@@ -1134,7 +1134,7 @@ public class ConfusionMatrixDialog {
         nHeader.setTooltip(new Tooltip(
                 "N = Sample count (ground truth instances)\n\n" +
                 "The number of cells actually belonging to this class\n" +
-                "(based on point annotation labels).\n\n" +
+                "(based on ground truth annotation labels).\n\n" +
                 "Important: Classes with N < 30 may have unreliable metrics\n" +
                 "(highlighted in orange when detected)."));
         Label pHeader = createBoldLabel("P");

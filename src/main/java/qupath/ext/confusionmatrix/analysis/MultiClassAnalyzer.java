@@ -15,10 +15,14 @@ import java.awt.image.BufferedImage;
 import java.util.*;
 
 /**
- * Analyzes cell classifications against ground truth point annotations
+ * Analyzes cell classifications against ground truth annotations
  * to produce a multi-class confusion matrix.
  * <p>
- * Supports any number of classes that exist in both cells and point annotations.
+ * Ground truth is built in two passes: point annotations first (more specific),
+ * then unlocked area annotations (broader). Cells already labeled by a point
+ * are not relabeled by an area annotation. Locked annotations are skipped.
+ * <p>
+ * Supports any number of classes that exist in both cells and ground truth annotations.
  * Can handle both full composite class names (e.g., "Macrophage: FoxP3") and
  * split mode where multi-part classifications are analyzed separately.
  *
@@ -69,9 +73,12 @@ public class MultiClassAnalyzer {
     /**
      * Builds a ground truth map linking each cell/detection to its ground truth class name.
      * <p>
-     * This method extracts the spatial matching logic that links point annotations
-     * (ground truth labels) to their containing cells/detections. Each cell that
-     * contains a classified point annotation is mapped to the class name of that point.
+     * Ground truth is built in two passes:
+     * <ol>
+     *   <li>Point annotations: each point labels the cell it falls within (first label wins)</li>
+     *   <li>Area annotations (unlocked, non-point, classified): cells whose centroids fall
+     *       inside the annotation inherit its class. Cells already labeled by a point are skipped.</li>
+     * </ol>
      *
      * @param imageData           the image data containing cells and annotations
      * @param selectedClasses     ordered list of class names to include
@@ -107,7 +114,7 @@ public class MultiClassAnalyzer {
         // Track which cells have already been labeled (first label wins)
         Set<PathObject> labeledCells = new HashSet<>();
 
-        // Get point annotations
+        // Pass 1: Point annotations (any lock state -- points are always intentional ground truth)
         List<PathObject> pointAnnotations = hierarchy.getAnnotationObjects().stream()
                 .filter(obj -> obj.getROI() != null && obj.getROI().isPoint())
                 .toList();
@@ -148,11 +155,52 @@ public class MultiClassAnalyzer {
             }
         }
 
+        // Pass 2: Area annotations (unlocked, non-point, classified)
+        // Cells whose centroids fall inside the annotation inherit its class.
+        // Cells already labeled by a point annotation are not relabeled.
+        List<PathObject> areaAnnotations = hierarchy.getAnnotationObjects().stream()
+                .filter(obj -> obj.getROI() != null
+                        && !obj.getROI().isPoint()
+                        && !obj.isLocked()
+                        && obj.getPathClass() != null)
+                .toList();
+
+        for (PathObject annotation : areaAnnotations) {
+            ROI roi = annotation.getROI();
+            PathClass pathClass = annotation.getPathClass();
+
+            // Get class name(s) based on split mode
+            Set<String> classNames = ClassDiscovery.getAllClassNames(pathClass, splitClassifications);
+
+            // Find which of our selected classes match
+            String gtClassName = null;
+            for (String className : classNames) {
+                if (selectedClassSet.contains(className)) {
+                    gtClassName = className;
+                    break;
+                }
+            }
+
+            if (gtClassName == null) {
+                continue;
+            }
+
+            for (PathObject cell : cells) {
+                if (labeledCells.contains(cell)) continue;
+                double cx = cell.getROI().getCentroidX();
+                double cy = cell.getROI().getCentroidY();
+                if (roi.contains(cx, cy)) {
+                    groundTruthMap.put(cell, gtClassName);
+                    labeledCells.add(cell);
+                }
+            }
+        }
+
         return groundTruthMap;
     }
 
     /**
-     * Analyzes cells against point annotations to build a multi-class confusion matrix.
+     * Analyzes cells against ground truth annotations to build a multi-class confusion matrix.
      *
      * @param imageData the image data containing cells and annotations
      * @return the computed confusion matrix, or null if analysis fails
@@ -186,11 +234,15 @@ public class MultiClassAnalyzer {
                 imageData, selectedClasses, splitClassifications, useAllDetections);
 
         if (groundTruthMap.isEmpty()) {
-            // Check if the issue is no point annotations at all
-            boolean hasPoints = hierarchy.getAnnotationObjects().stream()
-                    .anyMatch(obj -> obj.getROI() != null && obj.getROI().isPoint());
-            if (!hasPoints) {
-                logger.warn("No point annotations found");
+            // Check if the issue is no ground truth annotations at all
+            boolean hasGroundTruth = hierarchy.getAnnotationObjects().stream()
+                    .anyMatch(obj -> {
+                        if (obj.getROI() == null) return false;
+                        if (obj.getROI().isPoint()) return true;
+                        return !obj.isLocked() && obj.getPathClass() != null;
+                    });
+            if (!hasGroundTruth) {
+                logger.warn("No ground truth annotations found");
             } else {
                 logger.warn("No ground truth matches found for selected classes");
             }

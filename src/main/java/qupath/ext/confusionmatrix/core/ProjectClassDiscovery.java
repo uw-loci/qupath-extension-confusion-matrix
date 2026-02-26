@@ -103,7 +103,7 @@ public class ProjectClassDiscovery {
         Set<String> union = new TreeSet<>();
         Set<String> intersection = null;
         Set<String> cellOnly = new TreeSet<>();
-        Set<String> pointOnly = new TreeSet<>();
+        Set<String> groundTruthOnly = new TreeSet<>();
         boolean foundNull = false;
         boolean foundIgnore = false;
 
@@ -126,7 +126,7 @@ public class ProjectClassDiscovery {
 
                         // Track cell-only and point-only across all images
                         cellOnly.addAll(cd.getCellOnlyClasses());
-                        pointOnly.addAll(cd.getPointOnlyClasses());
+                        groundTruthOnly.addAll(cd.getGroundTruthOnlyClasses());
 
                         // Track null and Ignore* classifications across all images
                         if (cd.hasNullClassifications()) {
@@ -160,7 +160,7 @@ public class ProjectClassDiscovery {
 
         // Remove classes that appear in matching from cell-only and point-only
         cellOnly.removeAll(union);
-        pointOnly.removeAll(union);
+        groundTruthOnly.removeAll(union);
 
         String objectType = useAllDetections ? "detection" : "cell";
         logger.info("Project class discovery complete ({} mode): {} union classes, {} intersection classes from {} images",
@@ -169,7 +169,7 @@ public class ProjectClassDiscovery {
             logger.info("Found null/Ignore* classifications across project: null={}, Ignore*={}", foundNull, foundIgnore);
         }
 
-        return new ProjectClassDiscovery(discoveries, union, intersection, cellOnly, pointOnly,
+        return new ProjectClassDiscovery(discoveries, union, intersection, cellOnly, groundTruthOnly,
                 splitClassifications, useAllDetections, foundNull, foundIgnore);
     }
 
@@ -219,7 +219,7 @@ public class ProjectClassDiscovery {
     /**
      * Returns the union of all matching classes across all images.
      * <p>
-     * This includes any class that appears in both cells and points
+     * This includes any class that appears in both cells and ground truth annotations
      * in at least one image.
      *
      * @return sorted set of union class names
@@ -231,7 +231,7 @@ public class ProjectClassDiscovery {
     /**
      * Returns the intersection of matching classes across all images.
      * <p>
-     * This includes only classes that appear in both cells and points
+     * This includes only classes that appear in both cells and ground truth annotations
      * in ALL analyzed images.
      *
      * @return sorted set of intersection class names
@@ -241,7 +241,7 @@ public class ProjectClassDiscovery {
     }
 
     /**
-     * Returns classes that appear only in cells (not in any points) across all images.
+     * Returns classes that appear only in cells (not in any ground truth annotations) across all images.
      * @return sorted set of cell-only class names
      */
     public Set<String> getCellOnlyClasses() {
@@ -249,10 +249,10 @@ public class ProjectClassDiscovery {
     }
 
     /**
-     * Returns classes that appear only in points (not in any cells) across all images.
-     * @return sorted set of point-only class names
+     * Returns classes that appear only in ground truth annotations (not in any cells) across all images.
+     * @return sorted set of ground-truth-only class names
      */
-    public Set<String> getPointOnlyClasses() {
+    public Set<String> getGroundTruthOnlyClasses() {
         return unionPointOnlyClasses;
     }
 
@@ -274,7 +274,7 @@ public class ProjectClassDiscovery {
 
     /**
      * Checks if there are any mismatched classes (warnings).
-     * @return true if there are cell-only or point-only classes
+     * @return true if there are cell-only or ground-truth-only classes
      */
     public boolean hasWarnings() {
         return !unionCellOnlyClasses.isEmpty() || !unionPointOnlyClasses.isEmpty();

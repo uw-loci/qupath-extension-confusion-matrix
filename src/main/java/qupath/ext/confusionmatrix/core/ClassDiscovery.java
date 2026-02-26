@@ -10,13 +10,19 @@ import java.awt.image.BufferedImage;
 import java.util.*;
 
 /**
- * Discovers and categorizes classification classes from cells and point annotations.
+ * Discovers and categorizes classification classes from cells and ground truth annotations.
+ * <p>
+ * Ground truth annotations include:
+ * <ul>
+ *   <li>Point annotations (any lock state -- points are always intentional ground truth)</li>
+ *   <li>Area annotations (unlocked, non-point, with a non-null PathClass)</li>
+ * </ul>
  * <p>
  * This utility identifies:
  * <ul>
- *   <li>Classes present in both cells and point annotations (usable for confusion matrix)</li>
+ *   <li>Classes present in both cells and ground truth annotations (usable for confusion matrix)</li>
  *   <li>Classes only in cells (predictions without ground truth)</li>
- *   <li>Classes only in point annotations (ground truth without predictions)</li>
+ *   <li>Classes only in ground truth annotations (ground truth without predictions)</li>
  * </ul>
  * <p>
  * Supports both full composite class names (e.g., "Macrophage: FoxP3") and split
@@ -46,10 +52,10 @@ public class ClassDiscovery {
     public static final String IGNORE_PREFIX = "Ignore";
 
     private final Set<String> cellClasses;
-    private final Set<String> pointClasses;
+    private final Set<String> groundTruthClasses;
     private final Set<String> matchingClasses;
     private final Set<String> cellOnlyClasses;
-    private final Set<String> pointOnlyClasses;
+    private final Set<String> groundTruthOnlyClasses;
     private final boolean splitClassifications;
     private final boolean useAllDetections;
     private final boolean hasNullClassifications;
@@ -58,10 +64,10 @@ public class ClassDiscovery {
     /**
      * Creates a ClassDiscovery result with the discovered classes.
      */
-    private ClassDiscovery(Set<String> cellClasses, Set<String> pointClasses, boolean splitClassifications,
+    private ClassDiscovery(Set<String> cellClasses, Set<String> groundTruthClasses, boolean splitClassifications,
                            boolean useAllDetections, boolean hasNullClassifications, boolean hasIgnoreClassifications) {
         this.cellClasses = Collections.unmodifiableSet(new TreeSet<>(cellClasses));
-        this.pointClasses = Collections.unmodifiableSet(new TreeSet<>(pointClasses));
+        this.groundTruthClasses = Collections.unmodifiableSet(new TreeSet<>(groundTruthClasses));
         this.splitClassifications = splitClassifications;
         this.useAllDetections = useAllDetections;
         this.hasNullClassifications = hasNullClassifications;
@@ -69,18 +75,18 @@ public class ClassDiscovery {
 
         // Find matching classes (intersection)
         Set<String> matching = new TreeSet<>(cellClasses);
-        matching.retainAll(pointClasses);
+        matching.retainAll(groundTruthClasses);
         this.matchingClasses = Collections.unmodifiableSet(matching);
 
         // Find cell-only classes
         Set<String> cellOnly = new TreeSet<>(cellClasses);
-        cellOnly.removeAll(pointClasses);
+        cellOnly.removeAll(groundTruthClasses);
         this.cellOnlyClasses = Collections.unmodifiableSet(cellOnly);
 
-        // Find point-only classes
-        Set<String> pointOnly = new TreeSet<>(pointClasses);
-        pointOnly.removeAll(cellClasses);
-        this.pointOnlyClasses = Collections.unmodifiableSet(pointOnly);
+        // Find ground-truth-only classes
+        Set<String> gtOnly = new TreeSet<>(groundTruthClasses);
+        gtOnly.removeAll(cellClasses);
+        this.groundTruthOnlyClasses = Collections.unmodifiableSet(gtOnly);
     }
 
     /**
@@ -135,23 +141,30 @@ public class ClassDiscovery {
             addClassNames(cellClasses, pc, splitClassifications, foundNull, foundIgnore);
         }
 
-        // Get point annotation classes (including "None" for unclassified points and Ignore* points)
-        Set<String> pointClasses = new HashSet<>();
+        // Get ground truth annotation classes:
+        // - Point annotations (any lock state -- points are always intentional ground truth)
+        // - Area annotations that are unlocked and have a non-null PathClass
+        Set<String> groundTruthClasses = new HashSet<>();
         for (PathObject annotation : hierarchy.getAnnotationObjects()) {
-            if (annotation.getROI() != null && annotation.getROI().isPoint()) {
+            if (annotation.getROI() == null) continue;
+
+            boolean isPoint = annotation.getROI().isPoint();
+            boolean isUnlockedArea = !isPoint && !annotation.isLocked() && annotation.getPathClass() != null;
+
+            if (isPoint || isUnlockedArea) {
                 PathClass pc = annotation.getPathClass();
-                addClassNames(pointClasses, pc, splitClassifications, foundNull, foundIgnore);
+                addClassNames(groundTruthClasses, pc, splitClassifications, foundNull, foundIgnore);
             }
         }
 
         String objectType = useAllDetections ? "detection" : "cell";
         logger.info("Discovered {} {} classes (split={}): {}", cellClasses.size(), objectType, splitClassifications, cellClasses);
-        logger.info("Discovered {} point classes (split={}): {}", pointClasses.size(), splitClassifications, pointClasses);
+        logger.info("Discovered {} ground truth classes (split={}): {}", groundTruthClasses.size(), splitClassifications, groundTruthClasses);
         if (foundNull[0] || foundIgnore[0]) {
             logger.info("Found null/Ignore* classifications: null={}, Ignore*={}", foundNull[0], foundIgnore[0]);
         }
 
-        return new ClassDiscovery(cellClasses, pointClasses, splitClassifications, useAllDetections,
+        return new ClassDiscovery(cellClasses, groundTruthClasses, splitClassifications, useAllDetections,
                 foundNull[0], foundIgnore[0]);
     }
 
@@ -332,15 +345,15 @@ public class ClassDiscovery {
     }
 
     /**
-     * Returns all classes found in point annotations.
-     * @return sorted set of point class names
+     * Returns all classes found in ground truth annotations (points and unlocked areas).
+     * @return sorted set of ground truth class names
      */
-    public Set<String> getPointClasses() {
-        return pointClasses;
+    public Set<String> getGroundTruthClasses() {
+        return groundTruthClasses;
     }
 
     /**
-     * Returns classes that exist in BOTH cells and point annotations.
+     * Returns classes that exist in BOTH cells and ground truth annotations.
      * These are the classes usable for confusion matrix analysis.
      * @return sorted set of matching class names
      */
@@ -349,7 +362,7 @@ public class ClassDiscovery {
     }
 
     /**
-     * Returns classes that exist ONLY in cells (not in point annotations).
+     * Returns classes that exist ONLY in cells (not in ground truth annotations).
      * These represent predictions without ground truth labels.
      * @return sorted set of cell-only class names
      */
@@ -358,12 +371,12 @@ public class ClassDiscovery {
     }
 
     /**
-     * Returns classes that exist ONLY in point annotations (not in cells).
+     * Returns classes that exist ONLY in ground truth annotations (not in cells).
      * These represent ground truth labels without predictions.
-     * @return sorted set of point-only class names
+     * @return sorted set of ground-truth-only class names
      */
-    public Set<String> getPointOnlyClasses() {
-        return pointOnlyClasses;
+    public Set<String> getGroundTruthOnlyClasses() {
+        return groundTruthOnlyClasses;
     }
 
     /**
@@ -376,7 +389,7 @@ public class ClassDiscovery {
 
     /**
      * Checks if there are any matching classes for analysis.
-     * @return true if at least one class exists in both cells and points
+     * @return true if at least one class exists in both cells and ground truth annotations
      */
     public boolean hasMatchingClasses() {
         return !matchingClasses.isEmpty();
@@ -384,10 +397,10 @@ public class ClassDiscovery {
 
     /**
      * Checks if there are any warnings (mismatched classes).
-     * @return true if there are cell-only or point-only classes
+     * @return true if there are cell-only or ground-truth-only classes
      */
     public boolean hasWarnings() {
-        return !cellOnlyClasses.isEmpty() || !pointOnlyClasses.isEmpty();
+        return !cellOnlyClasses.isEmpty() || !groundTruthOnlyClasses.isEmpty();
     }
 
     /**
@@ -435,8 +448,8 @@ public class ClassDiscovery {
 
     @Override
     public String toString() {
-        return String.format("ClassDiscovery[matching=%d, cellOnly=%d, pointOnly=%d, split=%s, allDetections=%s, null=%s, ignore=%s]",
-                matchingClasses.size(), cellOnlyClasses.size(), pointOnlyClasses.size(),
+        return String.format("ClassDiscovery[matching=%d, cellOnly=%d, gtOnly=%d, split=%s, allDetections=%s, null=%s, ignore=%s]",
+                matchingClasses.size(), cellOnlyClasses.size(), groundTruthOnlyClasses.size(),
                 splitClassifications, useAllDetections, hasNullClassifications, hasIgnoreClassifications);
     }
 }

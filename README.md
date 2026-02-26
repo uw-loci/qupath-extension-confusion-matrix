@@ -10,9 +10,13 @@ This extension enables users to evaluate the accuracy of cell classification by 
 - N x N confusion matrix for multi-class classification
 - **Single image and project-wide analysis modes**
 - Support for composite classifications (e.g., "Macrophage: FoxP3")
-- Automatic class discovery from cells and point annotations
+- Automatic class discovery from cells and ground truth annotations
+- **Area annotation support** - use classified regions (rectangles, polygons, freehand) as ground truth in addition to points
 - Interactive cell selection - click matrix cells to highlight in QuPath
 - Comprehensive metrics (precision, recall, specificity, F1, accuracy)
+- **Bootstrap confidence intervals** for all metrics
+- **Probability metrics tab** - extract per-class probabilities from OpenCV ML classifiers
+  - Log-loss, Brier score, AUC-ROC, PR-AUC, calibration analysis
 - **Statistical outlier detection** across project images
 - **Per-image breakdown** showing contribution to aggregated results
 - CSV export for external analysis
@@ -24,7 +28,8 @@ This extension enables users to evaluate the accuracy of cell classification by 
 
 - QuPath v0.6.0 or later
 - Detected cells with classifications
-- Point annotations as ground truth labels
+- Ground truth annotations (point annotations and/or classified area annotations)
+- For probability metrics: a trained OpenCV ML classifier (JSON file in project classifiers folder)
 
 ## Installation
 
@@ -38,12 +43,12 @@ This extension enables users to evaluate the accuracy of cell classification by 
 ### Single Image Analysis
 1. **Detect cells** in your image (Analyze > Cell detection)
 2. **Classify cells** using a trained classifier
-3. **Add point annotations** inside cells as ground truth
-4. **Assign classifications** to points matching your cell classes
+3. **Add ground truth annotations** (point annotations inside cells, or classified area annotations covering cells)
+4. **Assign classifications** to annotations matching your cell classes
 5. **Run analysis**: Extensions > Confusion Matrix > Analyze Current Image...
 
 ### Project-Wide Analysis
-1. **Prepare multiple images** with detected cells, classifications, and ground truth points
+1. **Prepare multiple images** with detected cells, classifications, and ground truth annotations
 2. **Open your project** in QuPath
 3. **Run analysis**: Extensions > Confusion Matrix > Analyze Project...
 4. **Select images** to include in the aggregated analysis
@@ -69,14 +74,23 @@ Before using the confusion matrix, you need:
 
 #### Creating Ground Truth Annotations
 
-Ground truth labels are created using **point annotations** placed inside cells:
+Ground truth can be created using **point annotations** or **area annotations**:
 
+**Option 1: Point annotations** (more specific)
 1. Select the **Points** annotation tool in QuPath
 2. Click inside cells to place point annotations
 3. Assign classifications to points that match your cell classes
 
+**Option 2: Area annotations** (broader coverage)
+1. Draw rectangles, polygons, or freehand regions around groups of cells
+2. Assign a classification to each region -- all cells whose centroids fall inside inherit that class
+3. **Important:** Do not lock area annotations used as ground truth (locked annotations are treated as infrastructure and ignored)
+
+When both types are present, **points take priority** -- a cell labeled by a point annotation will not be relabeled by an area annotation.
+
 **Best practices for ground truth labeling:**
-- Place points clearly inside cells, not on boundaries
+- For points: place clearly inside cells, not on boundaries
+- For areas: ensure region boundaries are accurate -- cells are matched by centroid position
 - Use the same class names as your classifier output
 - Label a representative sample across all classes
 - Include difficult/ambiguous cases for realistic evaluation
@@ -242,6 +256,84 @@ The extension uses the **union** of all classes across selected images:
 
 ---
 
+## Bootstrap Confidence Intervals
+
+The extension computes **bootstrap confidence intervals** for all confusion matrix metrics, giving you a measure of statistical uncertainty beyond point estimates.
+
+**How it works:**
+- Resamples the matched cell-point pairs with replacement
+- Recomputes the full confusion matrix and all metrics for each resample
+- Reports 95% confidence intervals (2.5th and 97.5th percentiles)
+
+**Metrics with confidence intervals:**
+- Overall accuracy
+- Per-class precision, recall, specificity, and F1
+
+**Interpretation:**
+- Narrow intervals indicate stable metric estimates
+- Wide intervals suggest the metric is sensitive to which cells are included (small sample size or high variance)
+- If a confidence interval for recall spans a wide range (e.g., 0.45-0.85), consider adding more ground truth for that class
+
+---
+
+## Probability Metrics Tab
+
+The **Probability Metrics** tab provides deeper evaluation of classifier confidence by extracting per-class probability estimates from trained OpenCV ML classifiers.
+
+### Why Probability Metrics?
+
+Standard confusion matrix metrics only consider the final predicted class. Probability metrics evaluate the classifier's *confidence*:
+- A classifier that predicts "Tumor" with 99% confidence vs. 51% confidence both count as correct if the cell is a tumor -- but the 51% prediction indicates uncertainty
+- Calibration analysis reveals whether a classifier's stated probabilities match reality
+- AUC metrics evaluate ranking quality independent of the classification threshold
+
+### How It Works
+
+The extension uses a **reflection-based post-classification pass**:
+1. Loads the same classifier JSON that QuPath used for classification
+2. Extracts the internal feature extractor and ML model via reflection
+3. Re-runs prediction with probability output enabled
+4. Stores per-class probabilities as measurements on each object
+
+**Forward-compatible design:** If a future QuPath version stores probability measurements natively (as `"Classifier: ClassName"` measurement keys), the extension detects these and skips the reflection step automatically.
+
+### Using the Probability Metrics Tab
+
+1. Open the Confusion Matrix dialog (Extensions > Confusion Matrix > Analyze Current Image...)
+2. Switch to the **"Probability Metrics"** tab
+3. **Browse** to select your classifier JSON file (typically in your project's `classifiers/` folder)
+4. Click **"Extract"** to run the extraction (runs in background)
+5. Review the results displayed below
+
+### Metrics Provided
+
+**Overall Metrics:**
+- **Log-Loss (Cross-Entropy)**: Measures how well predicted probabilities match ground truth. Lower is better. Heavily penalizes confident wrong predictions.
+- **Brier Score**: Mean squared error of probability estimates (range [0, 2]). Lower is better.
+- **Macro AUC-ROC**: Average area under the ROC curve across all classes. Higher is better (1.0 = perfect ranking).
+- **Macro PR-AUC**: Average area under the precision-recall curve. More informative than AUC-ROC for imbalanced classes.
+
+**Per-Class Metrics:**
+- **AUC-ROC**: One-vs-rest area under the ROC curve for each class
+- **PR-AUC**: One-vs-rest area under the precision-recall curve for each class
+
+**Calibration Analysis:**
+- Per-class calibration across 10 probability bins
+- Shows predicted probability vs. actual fraction for each bin
+- Well-calibrated classifiers show predicted and actual values close together
+
+### Limitations
+
+- **OpenCV ML classifiers only**: Supports Random Trees, ANN_MLP, and other OpenCV StatModel-based classifiers. DNN classifiers are not supported (they would require re-reading all image patches).
+- **Reflection dependency**: Accesses private fields in QuPath's `OpenCVMLClassifier`. Could break if field names change in future QuPath versions. The extension provides clear error messages if this occurs.
+- **Double computation**: Features are extracted and prediction is run twice (once for the original classification, once for probability extraction). This is the tradeoff for not modifying QuPath core.
+
+### Exporting Probability Metrics
+
+Click **"Export CSV..."** in the Probability Metrics tab to save all results including overall metrics, per-class metrics, and calibration data.
+
+---
+
 ## Important Considerations for Cell Classification
 
 ### Common Sources of Classification Error
@@ -340,6 +432,7 @@ qupath-extension-confusion-matrix/
 ├── src/main/java/qupath/ext/confusionmatrix/
 │   ├── ConfusionMatrixExtension.java       # Extension entry point
 │   ├── core/
+│   │   ├── BootstrapAnalyzer.java          # Bootstrap confidence intervals
 │   │   ├── ClassDiscovery.java             # Single-image class discovery
 │   │   ├── MultiClassConfusionMatrix.java  # N x N matrix data structure
 │   │   ├── OutlierDetector.java            # Statistical outlier detection
@@ -353,8 +446,16 @@ qupath-extension-confusion-matrix/
 │   │   └── ProjectCSVExporter.java         # Project CSV export
 │   ├── preferences/
 │   │   └── CMPreferences.java              # Persistent settings
+│   ├── probability/
+│   │   ├── CalibrationBin.java             # Calibration analysis bin record
+│   │   ├── ProbabilityCSVExporter.java     # Probability metrics CSV export
+│   │   ├── ProbabilityExtractor.java       # Reflection-based probability extraction
+│   │   ├── ProbabilityMetrics.java         # Log-loss, Brier, AUC-ROC, PR-AUC
+│   │   ├── ProbabilityMetricsResult.java   # Metrics result container
+│   │   ├── ProbabilityResult.java          # Per-object probability container
+│   │   └── ProbabilityTabBuilder.java      # Probability Metrics tab UI
 │   └── ui/
-│       ├── ConfusionMatrixDialog.java      # Single-image dialog
+│       ├── ConfusionMatrixDialog.java      # Multi-tab dialog (Classification + Probability)
 │       └── ProjectConfusionMatrixDialog.java  # Project analysis dialog
 └── src/main/resources/
     └── qupath/ext/confusionmatrix/ui/strings.properties

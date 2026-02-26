@@ -29,3 +29,6 @@ Thumbs.db
 releases/*
 !releases/.gitkeep
 codemap/
+
+# Claude Code session scope
+CLAUDE.md
