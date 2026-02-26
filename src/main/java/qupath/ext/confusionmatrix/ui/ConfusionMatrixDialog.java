@@ -3,6 +3,7 @@ package qupath.ext.confusionmatrix.ui;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
@@ -16,6 +17,7 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import javafx.stage.FileChooser;
 import javafx.stage.Modality;
+import javafx.stage.Screen;
 import javafx.stage.Stage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -145,14 +147,14 @@ public class ConfusionMatrixDialog {
         // Right panel: metrics
         metricsBox = new VBox(10);
         metricsBox.setPadding(new Insets(10));
-        metricsBox.setPrefWidth(200);
+        metricsBox.setMinWidth(260);
         ScrollPane metricsScroll = new ScrollPane(metricsBox);
         metricsScroll.setFitToWidth(true);
+        metricsScroll.setMinWidth(280);
 
-        // Combine center and right
-        HBox centerRight = new HBox(10);
-        HBox.setHgrow(canvasScroll, Priority.ALWAYS);
-        centerRight.getChildren().addAll(canvasScroll, metricsScroll);
+        // Combine center and right with draggable divider
+        SplitPane centerRight = new SplitPane(canvasScroll, metricsScroll);
+        centerRight.setDividerPositions(0.65);
 
         classificationContent.setLeft(leftScroll);
         classificationContent.setCenter(centerRight);
@@ -179,8 +181,17 @@ public class ConfusionMatrixDialog {
 
         TabPane tabPane = new TabPane(classificationTab, probabilityTab);
 
-        Scene scene = new Scene(tabPane, CMPreferences.getDialogWidth(), CMPreferences.getDialogHeight());
+        // Clamp dialog size to fit the user's screen (with margin for taskbar/dock)
+        Rectangle2D screenBounds = Screen.getPrimary().getVisualBounds();
+        double maxWidth = screenBounds.getWidth() * 0.9;
+        double maxHeight = screenBounds.getHeight() * 0.9;
+        double dialogWidth = Math.min(CMPreferences.getDialogWidth(), maxWidth);
+        double dialogHeight = Math.min(CMPreferences.getDialogHeight(), maxHeight);
+
+        Scene scene = new Scene(tabPane, dialogWidth, dialogHeight);
         stage.setScene(scene);
+        stage.setMaxWidth(screenBounds.getWidth());
+        stage.setMaxHeight(screenBounds.getHeight());
 
         stage.setOnCloseRequest(e -> {
             CMPreferences.setDialogWidth(stage.getWidth());

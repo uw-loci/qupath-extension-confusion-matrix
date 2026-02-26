@@ -27,7 +27,7 @@ public class CMPreferences {
     private static final String DEFAULT_NEGATIVE_PREFIX = "Ignore";
     private static final boolean DEFAULT_SHOW_NORMALIZED = false;
     private static final boolean DEFAULT_APPLY_TO_ALL_DETECTIONS = false;
-    private static final double DEFAULT_DIALOG_WIDTH = 900.0;
+    private static final double DEFAULT_DIALOG_WIDTH = 1050.0;
     private static final double DEFAULT_DIALOG_HEIGHT = 700.0;
     private static final int DEFAULT_BOOTSTRAP_ITERATIONS = 1000;
     private static final double DEFAULT_BOOTSTRAP_CONFIDENCE = 0.95;

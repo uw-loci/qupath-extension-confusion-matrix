@@ -5,6 +5,7 @@ import javafx.beans.property.SimpleBooleanProperty;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
@@ -19,6 +20,7 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import javafx.stage.FileChooser;
 import javafx.stage.Modality;
+import javafx.stage.Screen;
 import javafx.stage.Stage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -231,8 +233,17 @@ public class ProjectConfusionMatrixDialog {
         // Initial analysis
         Platform.runLater(this::runInitialDiscovery);
 
-        Scene scene = new Scene(root, 1200, 800);
+        // Clamp dialog size to fit the user's screen (with margin for taskbar/dock)
+        Rectangle2D screenBounds = Screen.getPrimary().getVisualBounds();
+        double maxWidth = screenBounds.getWidth() * 0.9;
+        double maxHeight = screenBounds.getHeight() * 0.9;
+        double dialogWidth = Math.min(1200, maxWidth);
+        double dialogHeight = Math.min(800, maxHeight);
+
+        Scene scene = new Scene(root, dialogWidth, dialogHeight);
         stage.setScene(scene);
+        stage.setMaxWidth(screenBounds.getWidth());
+        stage.setMaxHeight(screenBounds.getHeight());
         stage.show();
 
         logger.info("Project Confusion Matrix dialog opened for project with {} images",
