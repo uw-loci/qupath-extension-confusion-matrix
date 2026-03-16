@@ -478,6 +478,10 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENS
 - Inspired by the need for interactive classifier validation in multiplex imaging workflows
 - Thanks to the QuPath community for their excellent documentation and examples
 
+## AI-Assisted Development
+
+This project was developed with assistance from [Claude](https://claude.ai) (Anthropic). Claude was used as a development tool for code generation, architecture design, debugging, and documentation throughout the project.
+
 ## Support
 
 - **Issues**: [GitHub Issues](https://github.com/kgallik/QuPath_Confusion_Matrix_Extension/issues)
