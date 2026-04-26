@@ -1141,6 +1141,7 @@ public class ConfusionMatrixDialog {
 
         // Headers with tooltips
         Label classHeader = createBoldLabel("Class");
+        classHeader.setTooltip(new Tooltip("Classification name from ground truth annotations"));
         Label nHeader = createBoldLabel("N");
         nHeader.setTooltip(new Tooltip(
                 "N = Sample count (ground truth instances)\n\n" +
@@ -1258,11 +1259,7 @@ public class ConfusionMatrixDialog {
         HBox row = new HBox(5);
         Label nameLabel = new Label(name + ":");
         nameLabel.setMinWidth(120);
-        Label valueLabel = new Label(value);
-        valueLabel.setStyle("-fx-font-weight: bold;");
-        Label warnIcon = new Label("\u26A0");
-        warnIcon.setStyle("-fx-text-fill: #cc6600;");
-        warnIcon.setTooltip(new Tooltip(
+        String f1Tooltip =
                 "F1 is the harmonic mean of Precision and Recall, weighting them equally.\n" +
                 "This implicitly assumes false positives (FP) and false negatives (FN)\n" +
                 "have equal cost - which is often NOT true in pathology.\n\n" +
@@ -1272,7 +1269,13 @@ public class ConfusionMatrixDialog {
                 "-> FN is far more costly, so Recall matters more than F1\n\n" +
                 "Guidance:\n" +
                 "- Critical/rare cells: prioritize Recall (catch all positives)\n" +
-                "- Abundant cells where FP are costly: prioritize Precision"));
+                "- Abundant cells where FP are costly: prioritize Precision";
+        nameLabel.setTooltip(new Tooltip(f1Tooltip));
+        Label valueLabel = new Label(value);
+        valueLabel.setStyle("-fx-font-weight: bold;");
+        Label warnIcon = new Label("\u26A0");
+        warnIcon.setStyle("-fx-text-fill: #cc6600;");
+        warnIcon.setTooltip(new Tooltip(f1Tooltip));
         row.getChildren().addAll(nameLabel, valueLabel, warnIcon);
         metricsBox.getChildren().add(row);
     }
