@@ -4,25 +4,25 @@ Interactive multi-class confusion matrix analysis for evaluating cell classifier
 
 ## Overview
 
-This extension enables users to evaluate the accuracy of cell classification by comparing automated predictions against manually labeled ground truth points. It supports any number of classes, composite classifications, and provides comprehensive metrics for classifier validation.
+This extension produces publication- and grant-ready accuracy numbers for QuPath cell classifiers. You mark a sample of cells with their correct class (the "ground truth," using points or drawn regions), and the extension compares those labels against your classifier's predictions to report how often it agrees, where it confuses one class for another, and how confident those numbers are. It works on a single image or across an entire project, supports any number of classes, handles composite labels like "Macrophage: FoxP3," and -- for OpenCV ML classifiers -- evaluates whether the predicted probabilities themselves are trustworthy, not just the final class assignment.
 
 **Key Features:**
-- N x N confusion matrix for multi-class classification
-- **Single image and project-wide analysis modes**
-- Support for composite classifications (e.g., "Macrophage: FoxP3")
-- Automatic class discovery from cells and ground truth annotations
-- **Area annotation support** - use classified regions (rectangles, polygons, freehand) as ground truth in addition to points
-- Interactive cell selection - click matrix cells to highlight in QuPath
-- Comprehensive metrics (precision, recall, specificity, F1, accuracy)
-- **Bootstrap confidence intervals** for all metrics
-- **Probability metrics tab** - extract per-class probabilities from OpenCV ML classifiers
-  - Log-loss, Brier score, AUC-ROC, PR-AUC, calibration analysis
-- **Statistical outlier detection** across project images
-- **Per-image breakdown** showing contribution to aggregated results
-- CSV export for external analysis
-- Verbose logging mode for detailed console output
-- Processing time display
-- Class mismatch warnings
+
+*Accuracy you can cite:*
+- Per-class precision, recall, specificity, F1, and overall accuracy, with **bootstrap confidence intervals** on every metric (so you can write "F1 = 0.87, 95% CI [0.82, 0.91]" instead of a single point estimate)
+- **Probability metrics tab** for OpenCV ML classifiers -- log-loss, Brier score, AUC-ROC, PR-AUC, and calibration analysis to check whether predicted probabilities are well-calibrated, not just whether the top class is correct
+- **N x N confusion matrix** for any number of classes, including **composite classifications** (e.g., "Macrophage: FoxP3")
+- CSV export of the matrix and all metrics for downstream analysis or figures
+
+*Single image or whole project:*
+- **Single-image and project-wide analysis modes**, with a **per-image breakdown** showing each image's contribution to the aggregated result
+- **Statistical outlier detection** flags images whose accuracy diverges from the project as a whole
+- Automatic class discovery from both detected cells and ground truth annotations, with class-mismatch warnings when the two sets disagree
+
+*Flexible ground truth and interaction:*
+- Ground truth from **point annotations or classified area annotations** (rectangles, polygons, freehand) -- useful when point-clicking every cell isn't practical
+- **Interactive matrix** -- click any cell of the confusion matrix to highlight the corresponding cells in the QuPath viewer and inspect misclassifications directly
+- Verbose logging mode and processing-time display for transparency on long runs
 
 ## Requirements
 
@@ -484,5 +484,6 @@ This project was developed with assistance from [Claude](https://claude.ai) (Ant
 
 ## Support
 
-- **Issues**: [GitHub Issues](https://github.com/kgallik/QuPath_Confusion_Matrix_Extension/issues)
-- **Forum**: [image.sc](https://forum.image.sc/tag/qupath)
+For general support and feature requests, please post on the [image.sc forum](https://forum.image.sc/) with the `#qupath` tag and mention `@Mike_Nelson` to flag the topic for my attention.
+
+- **Bug reports**: [GitHub Issues](https://github.com/kgallik/QuPath_Confusion_Matrix_Extension/issues)
