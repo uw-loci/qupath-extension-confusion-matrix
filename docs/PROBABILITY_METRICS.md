@@ -4,6 +4,8 @@ The **Probability Metrics** tab provides deeper insight into classifier confiden
 
 While the **Classification Metrics** tab evaluates hard predictions (which class was chosen), the Probability Metrics tab evaluates **how confident** the classifier was in those predictions.
 
+![Probability Metrics tab: a classifier JSON file selector at the top, Overall Metrics (Log-Loss, Brier Score, Macro AUC-ROC, Macro PR-AUC), a Per-Class Metrics table of AUC-ROC and PR-AUC values, and collapsible per-class Calibration tables](images/probability-metrics-tab.png)
+
 ## Getting Started
 
 ### Prerequisites

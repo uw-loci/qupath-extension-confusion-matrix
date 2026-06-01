@@ -116,6 +116,8 @@ The extension handles these in two modes:
 
 ### The Dialog Interface
 
+![Multi-Class Confusion Matrix window: class-selection checkboxes and warnings panel on the left, an 8-class color-coded matrix with cell counts in the center, and Overall, Macro, and Per-Class metrics with a Data Summary on the right](docs/images/multi-class-confusion-matrix.png)
+
 #### Left Panel - Class Selection
 
 - **Checkboxes**: Select which classes to include in the analysis
@@ -279,6 +281,8 @@ The extension computes **bootstrap confidence intervals** for all confusion matr
 ## Probability Metrics Tab
 
 The **Probability Metrics** tab provides deeper evaluation of classifier confidence by extracting per-class probability estimates from trained OpenCV ML classifiers.
+
+![Probability Metrics tab showing the classifier JSON selector, Overall Metrics (Log-Loss, Brier Score, Macro AUC-ROC, Macro PR-AUC), a Per-Class Metrics table of AUC-ROC and PR-AUC values, and collapsible per-class Calibration tables](docs/images/probability-metrics-tab.png)
 
 ### Why Probability Metrics?
 
