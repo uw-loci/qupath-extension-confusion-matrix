@@ -43,7 +43,7 @@ public class ConfusionMatrixExtension implements QuPathExtension, GitHubProject 
 
     private static final String EXTENSION_NAME = resources.getString("name");
     private static final String EXTENSION_DESCRIPTION = resources.getString("description");
-    private static final Version EXTENSION_QUPATH_VERSION = Version.parse("v0.6.0");
+    private static final Version EXTENSION_QUPATH_VERSION = Version.parse("v0.7.0");
     private static final GitHubRepo EXTENSION_REPOSITORY =
             GitHubRepo.create(EXTENSION_NAME, "MichaelSNelson", "qupath-extension-confusion-matrix");
 

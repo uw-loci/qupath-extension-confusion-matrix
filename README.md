@@ -26,7 +26,7 @@ This extension produces publication- and grant-ready accuracy numbers for QuPath
 
 ## Requirements
 
-- QuPath v0.6.0 or later
+- QuPath v0.7.0 or later
 - Detected cells with classifications
 - Ground truth annotations (point annotations and/or classified area annotations)
 - For probability metrics: a trained OpenCV ML classifier (JSON file in project classifiers folder)
