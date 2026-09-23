@@ -12,6 +12,7 @@ import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.control.*;
 import javafx.scene.control.SplitPane;
+import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
@@ -60,7 +61,7 @@ import java.util.stream.Collectors;
  *   <li>Aggregated confusion matrix across selected images</li>
  *   <li>Per-image metrics with outlier detection</li>
  *   <li>View switching between aggregated and individual images</li>
- *   <li>Interactive breakdown popup showing per-image contributions</li>
+ *   <li>Right-click a cell for a non-modal per-image breakdown window</li>
  * </ul>
  * <p>
  * Note: Result caching is not currently implemented but would be beneficial
@@ -108,6 +109,9 @@ public class ProjectConfusionMatrixDialog {
     private VBox metricsBox;
     private VBox perImageSummaryBox;
     private Label statusLabel;
+    private Stage breakdownStage;
+    private Label breakdownHeader;
+    private TextArea breakdownText;
     private ProgressBar progressBar;
     private CheckBox splitClassesCheckBox;
     private CheckBox allDetectionsCheckBox;
@@ -881,7 +885,7 @@ public class ProjectConfusionMatrixDialog {
         gc.setFont(Font.font("Arial", FontWeight.NORMAL, 10));
         gc.setFill(Color.GRAY);
         String legendText = showAggregated
-                ? "Click cells for breakdown & navigate. Diagonal = correct predictions."
+                ? "Click cell to select & navigate; click again for next. Right-click for per-image breakdown."
                 : "Click cell to select & navigate; click again to jump to next.";
         gc.fillText(legendText, HEADER_SIZE, legendY);
     }
@@ -1291,7 +1295,12 @@ public class ProjectConfusionMatrixDialog {
 
         matrixCanvas.setOnMouseClicked((MouseEvent event) -> {
             int[] clicked = getCellAtPosition(event.getX(), event.getY());
-            if (clicked != null) {
+            if (clicked == null) {
+                return;
+            }
+            if (event.getButton() == MouseButton.SECONDARY) {
+                showCellBreakdownWindow(clicked[0], clicked[1]);
+            } else if (event.getButton() == MouseButton.PRIMARY) {
                 handleCellClick(clicked[0], clicked[1]);
             }
         });
@@ -1331,12 +1340,11 @@ public class ProjectConfusionMatrixDialog {
     }
 
     /**
-     * Handles cell click - shows breakdown for aggregated, selects cells for single image.
+     * Handles a left-click on a cell: selects matching cells in the open image and
+     * navigates to one. Repeated clicks on the same cell cycle through the matches.
      */
     private void handleCellClick(int actualIndex, int predictedIndex) {
         if (showAggregated && projectResult != null) {
-            // Show breakdown popup AND try to select in current image
-            showCellBreakdownPopup(actualIndex, predictedIndex);
             selectCellsInCurrentImage(actualIndex, predictedIndex);
         } else if (selectedImageResult != null) {
             // Try to select cells in the current viewer
@@ -1345,30 +1353,53 @@ public class ProjectConfusionMatrixDialog {
     }
 
     /**
-     * Shows a popup with per-image breakdown for an aggregated cell.
+     * Shows the per-image breakdown for a cell in a non-modal, always-on-top window.
+     * One window is reused; a later right-click replaces its contents.
+     *
+     * @param actualIndex row (actual class) index
+     * @param predictedIndex column (predicted class) index
      */
-    private void showCellBreakdownPopup(int actualIndex, int predictedIndex) {
+    private void showCellBreakdownWindow(int actualIndex, int predictedIndex) {
         if (projectResult == null) return;
 
         String actualClass = projectResult.getAllClasses().get(actualIndex);
         String predictedClass = projectResult.getAllClasses().get(predictedIndex);
         int totalCount = projectResult.getAggregatedMatrix().getCount(actualIndex, predictedIndex);
 
-        String breakdownText = projectResult.getCellBreakdownText(actualIndex, predictedIndex);
+        if (breakdownStage == null) {
+            breakdownHeader = new Label();
+            breakdownHeader.setStyle("-fx-font-weight: bold;");
 
-        Alert alert = new Alert(Alert.AlertType.INFORMATION);
-        alert.setTitle("Cell Breakdown");
-        alert.setHeaderText(String.format("Actual: %s -> Predicted: %s\nTotal: %d cells",
+            breakdownText = new TextArea();
+            breakdownText.setEditable(false);
+            breakdownText.setWrapText(true);
+            breakdownText.setPrefRowCount(10);
+            breakdownText.setPrefColumnCount(40);
+            VBox.setVgrow(breakdownText, Priority.ALWAYS);
+
+            Label hint = new Label("Right-click another cell to update. Counts are across all selected images.");
+            hint.setStyle("-fx-font-size: 10px; -fx-text-fill: gray;");
+            hint.setWrapText(true);
+
+            VBox content = new VBox(8, breakdownHeader, breakdownText, hint);
+            content.setPadding(new Insets(10));
+
+            breakdownStage = new Stage();
+            breakdownStage.initModality(Modality.NONE);
+            breakdownStage.initOwner(stage);
+            breakdownStage.setAlwaysOnTop(true);
+            breakdownStage.setTitle("Cell Breakdown");
+            breakdownStage.setScene(new Scene(content));
+        }
+
+        breakdownHeader.setText(String.format("Actual: %s -> Predicted: %s   (Total: %d cells)",
                 actualClass, predictedClass, totalCount));
+        breakdownText.setText(projectResult.getCellBreakdownText(actualIndex, predictedIndex));
 
-        TextArea textArea = new TextArea(breakdownText);
-        textArea.setEditable(false);
-        textArea.setWrapText(true);
-        textArea.setPrefRowCount(10);
-        textArea.setPrefColumnCount(40);
-
-        alert.getDialogPane().setContent(textArea);
-        alert.showAndWait();
+        if (!breakdownStage.isShowing()) {
+            breakdownStage.show();
+        }
+        breakdownStage.toFront();
     }
 
     /**

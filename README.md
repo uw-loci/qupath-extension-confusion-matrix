@@ -208,7 +208,8 @@ The project analysis mode allows you to evaluate classifier performance across m
 
 Same as single-image mode, but:
 - In aggregated view, values are summed across all selected images
-- **Click cells** to see per-image breakdown popup AND select cells in current viewer
+- **Click cells** to select matching cells in the current viewer and navigate to one; click again to cycle to the next
+- **Right-click cells** to open the per-image breakdown in a small always-on-top window that does not block the matrix
 - Title indicates whether viewing aggregated or single-image data
 
 #### Right Panel
