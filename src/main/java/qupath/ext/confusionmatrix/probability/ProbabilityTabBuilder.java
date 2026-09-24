@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.confusionmatrix.analysis.MultiClassAnalyzer;
 import qupath.ext.confusionmatrix.core.ClassDiscovery;
+import qupath.ext.confusionmatrix.ui.DialogOwner;
 import qupath.lib.gui.QuPathGUI;
 import qupath.lib.images.ImageData;
 import qupath.lib.objects.PathObject;
@@ -491,6 +492,7 @@ public final class ProbabilityTabBuilder {
         alert.setTitle(title);
         alert.setHeaderText(null);
         alert.setContentText(content);
+        DialogOwner.own(alert);
         alert.showAndWait();
     }
 }

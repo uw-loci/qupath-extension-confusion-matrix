@@ -1793,6 +1793,7 @@ public class ProjectConfusionMatrixDialog {
             alert.setTitle("Warning");
             alert.setHeaderText(null);
             alert.setContentText(message);
+            DialogOwner.own(alert);
             alert.showAndWait();
         });
     }
