@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Exports confusion matrix data to CSV format.
@@ -66,7 +67,7 @@ public class CSVExporter {
             writer.newLine();
             writer.write("# Image: " + (imageName != null ? imageName : "Unknown"));
             writer.newLine();
-            writer.write("# Date: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()));
+            writer.write("# Date: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()));
             writer.newLine();
             writer.write("# Classes: " + n);
             writer.newLine();
@@ -119,10 +120,10 @@ public class CSVExporter {
 
             for (int i = 0; i < n; i++) {
                 writer.write(escapeCSV(classNames.get(i)));
-                writer.write(String.format(",%.4f", matrix.getPrecision(i)));
-                writer.write(String.format(",%.4f", matrix.getRecall(i)));
-                writer.write(String.format(",%.4f", matrix.getSpecificity(i)));
-                writer.write(String.format(",%.4f", matrix.getF1Score(i)));
+                writer.write(String.format(Locale.ROOT, ",%.4f", matrix.getPrecision(i)));
+                writer.write(String.format(Locale.ROOT, ",%.4f", matrix.getRecall(i)));
+                writer.write(String.format(Locale.ROOT, ",%.4f", matrix.getSpecificity(i)));
+                writer.write(String.format(Locale.ROOT, ",%.4f", matrix.getF1Score(i)));
                 writer.write("," + matrix.getActualTotal(i));
                 writer.newLine();
             }
@@ -133,15 +134,15 @@ public class CSVExporter {
             writer.newLine();
             writer.write("Metric,Value");
             writer.newLine();
-            writer.write(String.format("Overall Accuracy,%.4f", matrix.getOverallAccuracy()));
+            writer.write(String.format(Locale.ROOT, "Overall Accuracy,%.4f", matrix.getOverallAccuracy()));
             writer.newLine();
-            writer.write(String.format("Macro Precision,%.4f", matrix.getMacroPrecision()));
+            writer.write(String.format(Locale.ROOT, "Macro Precision,%.4f", matrix.getMacroPrecision()));
             writer.newLine();
-            writer.write(String.format("Macro Recall,%.4f", matrix.getMacroRecall()));
+            writer.write(String.format(Locale.ROOT, "Macro Recall,%.4f", matrix.getMacroRecall()));
             writer.newLine();
-            writer.write(String.format("Macro F1,%.4f", matrix.getMacroF1()));
+            writer.write(String.format(Locale.ROOT, "Macro F1,%.4f", matrix.getMacroF1()));
             writer.newLine();
-            writer.write(String.format("Macro Specificity,%.4f", matrix.getMacroSpecificity()));
+            writer.write(String.format(Locale.ROOT, "Macro Specificity,%.4f", matrix.getMacroSpecificity()));
             writer.newLine();
             writer.newLine();
 
@@ -149,7 +150,7 @@ public class CSVExporter {
             if (bootstrap != null) {
                 writer.write("## BOOTSTRAP CONFIDENCE INTERVALS");
                 writer.newLine();
-                writer.write(String.format("# %d iterations, %.0f%% confidence level",
+                writer.write(String.format(Locale.ROOT, "# %d iterations, %.0f%% confidence level",
                         bootstrap.getNumIterations(), bootstrap.getConfidenceLevel() * 100));
                 writer.newLine();
                 writer.write("Metric,Point Estimate,Lower CI,Upper CI,Std Error");
@@ -159,7 +160,7 @@ public class CSVExporter {
                     if (bootstrap.hasMetric(metricKey)) {
                         double[] ci = bootstrap.getConfidenceInterval(metricKey);
                         String displayName = BootstrapAnalyzer.METRIC_DISPLAY_NAMES.get(metricKey);
-                        writer.write(String.format("%s,%.4f,%.4f,%.4f,%.4f",
+                        writer.write(String.format(Locale.ROOT, "%s,%.4f,%.4f,%.4f,%.4f",
                                 escapeCSV(displayName),
                                 bootstrap.getPointEstimate(metricKey),
                                 ci[0], ci[1],
@@ -181,7 +182,7 @@ public class CSVExporter {
             writer.newLine();
             writer.write("Unlabeled Cells," + matrix.getTotalUnlabeled());
             writer.newLine();
-            writer.write(String.format("Coverage,%.2f%%", matrix.getCoverage()));
+            writer.write(String.format(Locale.ROOT, "Coverage,%.2f%%", matrix.getCoverage()));
             writer.newLine();
 
             logger.info("Exported confusion matrix to {}", outputFile.getAbsolutePath());
@@ -200,7 +201,7 @@ public class CSVExporter {
      * @return suggested filename
      */
     public static String generateFilename(String imageName) {
-        String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date());
+        String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new Date());
         String baseName = (imageName != null && !imageName.isEmpty())
                 ? sanitizeFilename(imageName)
                 : "confusion_matrix";

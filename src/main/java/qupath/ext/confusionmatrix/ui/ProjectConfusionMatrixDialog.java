@@ -472,7 +472,7 @@ public class ProjectConfusionMatrixDialog {
                 double severity = Math.min(imgResult.getMaxZScore() / 3.0, 1.0);
                 int red = (int) (255 * severity);
                 int green = (int) (200 * (1 - severity));
-                cb.setStyle(String.format("-fx-text-fill: rgb(%d, %d, 0); -fx-font-weight: bold;", red, green));
+                cb.setStyle(String.format(Locale.ROOT, "-fx-text-fill: rgb(%d, %d, 0); -fx-font-weight: bold;", red, green));
 
                 String outlierInfo = "OUTLIER: " + String.join(", ", imgResult.getOutlierMetrics());
                 cb.setTooltip(new Tooltip(imgResult.getImageName() + "\n" + outlierInfo));

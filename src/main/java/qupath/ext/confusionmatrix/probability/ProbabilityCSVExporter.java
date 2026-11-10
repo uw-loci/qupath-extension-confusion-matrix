@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -51,7 +52,7 @@ public final class ProbabilityCSVExporter {
             writer.newLine();
             writer.write("# Classifier: " + (classifierName != null ? classifierName : "Unknown"));
             writer.newLine();
-            writer.write("# Date: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()));
+            writer.write("# Date: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()));
             writer.newLine();
             writer.write("# Objects: " + metricsResult.numObjects());
             writer.newLine();
@@ -64,13 +65,13 @@ public final class ProbabilityCSVExporter {
             writer.newLine();
             writer.write("Metric,Value");
             writer.newLine();
-            writer.write(String.format("Log-Loss,%.6f", metricsResult.logLoss()));
+            writer.write(String.format(Locale.ROOT, "Log-Loss,%.6f", metricsResult.logLoss()));
             writer.newLine();
-            writer.write(String.format("Brier Score,%.6f", metricsResult.brierScore()));
+            writer.write(String.format(Locale.ROOT, "Brier Score,%.6f", metricsResult.brierScore()));
             writer.newLine();
-            writer.write(String.format("Macro AUC-ROC,%.6f", metricsResult.macroAucRoc()));
+            writer.write(String.format(Locale.ROOT, "Macro AUC-ROC,%.6f", metricsResult.macroAucRoc()));
             writer.newLine();
-            writer.write(String.format("Macro PR-AUC,%.6f", metricsResult.macroPrAuc()));
+            writer.write(String.format(Locale.ROOT, "Macro PR-AUC,%.6f", metricsResult.macroPrAuc()));
             writer.newLine();
             writer.newLine();
 
@@ -84,7 +85,7 @@ public final class ProbabilityCSVExporter {
                 String className = entry.getKey();
                 double roc = entry.getValue();
                 double pr = metricsResult.prAuc().getOrDefault(className, Double.NaN);
-                writer.write(String.format("%s,%.6f,%.6f",
+                writer.write(String.format(Locale.ROOT, "%s,%.6f,%.6f",
                         escapeCSV(className),
                         Double.isNaN(roc) ? 0.0 : roc,
                         Double.isNaN(pr) ? 0.0 : pr));
@@ -106,7 +107,7 @@ public final class ProbabilityCSVExporter {
                 writer.newLine();
 
                 for (CalibrationBin bin : bins) {
-                    writer.write(String.format("%.2f,%.2f,%.6f,%.6f,%d",
+                    writer.write(String.format(Locale.ROOT, "%.2f,%.2f,%.6f,%.6f,%d",
                             bin.lowerBound(), bin.upperBound(),
                             bin.avgPredicted(), bin.actualFraction(),
                             bin.count()));
@@ -131,7 +132,7 @@ public final class ProbabilityCSVExporter {
      * @return suggested filename
      */
     public static String generateFilename(String imageName) {
-        String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date());
+        String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new Date());
         String baseName = (imageName != null && !imageName.isEmpty())
                 ? sanitizeFilename(imageName)
                 : "probability_metrics";

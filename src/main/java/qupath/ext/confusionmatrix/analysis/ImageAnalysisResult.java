@@ -94,7 +94,7 @@ public class ImageAnalysisResult {
      * @return the metric value, or 0.0 if not available
      */
     public double getMetric(String metricName) {
-        return metrics.getOrDefault(metricName.toLowerCase(), 0.0);
+        return metrics.getOrDefault(metricName.toLowerCase(Locale.ROOT), 0.0);
     }
 
     /**
@@ -112,7 +112,7 @@ public class ImageAnalysisResult {
      * @param zScore the z-score for this metric
      */
     public void markOutlier(String metricName, double zScore) {
-        outlierMetrics.add(metricName.toLowerCase());
+        outlierMetrics.add(metricName.toLowerCase(Locale.ROOT));
         maxZScore = Math.max(maxZScore, Math.abs(zScore));
     }
 
@@ -139,7 +139,7 @@ public class ImageAnalysisResult {
      * @return true if this metric is flagged as outlier
      */
     public boolean isOutlierFor(String metricName) {
-        return outlierMetrics.contains(metricName.toLowerCase());
+        return outlierMetrics.contains(metricName.toLowerCase(Locale.ROOT));
     }
 
     /**
