@@ -51,10 +51,20 @@ tasks.withType<JavaCompile> {
 
 tasks.test {
     useJUnitPlatform()
-    jvmArgs = listOf(
-        "--add-modules", "javafx.base,javafx.graphics,javafx.controls",
-        "--add-opens", "javafx.graphics/javafx.stage=ALL-UNNAMED"
-    )
+    // --add-modules needs JavaFX on the module path, but Gradle puts the JavaFX
+    // dependency jars on the classpath ("Module javafx.base not found"). Move them.
+    doFirst {
+        val cp = classpath.files
+        val fxJars = cp.filter { it.name.startsWith("javafx-") }
+        if (fxJars.isNotEmpty()) {
+            classpath = files(cp - fxJars)
+            jvmArgs(
+                "--module-path", fxJars.joinToString(File.pathSeparator),
+                "--add-modules", "javafx.base,javafx.graphics,javafx.controls",
+                "--add-opens", "javafx.graphics/javafx.stage=ALL-UNNAMED"
+            )
+        }
+    }
 }
 // QuPath 0.7.0's maven artifacts are published as requiring JVM 25 (org.gradle.jvm.version=25),
 // even though the QuPath app runs on Java 21. options.release=21 makes Gradle resolve a
