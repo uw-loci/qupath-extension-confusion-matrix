@@ -33,7 +33,7 @@ This extension produces publication- and grant-ready accuracy numbers for QuPath
 
 ## Installation
 
-1. Download the latest release JAR from the [Releases](https://github.com/kgallik/QuPath_Confusion_Matrix_Extension/releases) page
+1. Download the latest release JAR from the [Releases](https://github.com/uw-loci/qupath-extension-confusion-matrix/releases) page
 2. Drag and drop the JAR file onto the QuPath window, or copy it to your QuPath extensions folder
 
 ---
@@ -471,7 +471,9 @@ qupath-extension-confusion-matrix/
 ## Authors
 
 - **Michael Nelson** - [GitHub](https://github.com/MichaelSNelson)
-- **Kristin Gallik**
+- **Kristin Gallik** - [GitHub](https://github.com/kgallik)
+
+This extension was first developed at [kgallik/QuPath_Confusion_Matrix_Extension](https://github.com/kgallik/QuPath_Confusion_Matrix_Extension), which holds releases up to v0.2.2. Development and new releases continue in this repository, with the full commit history carried over.
 
 ## License
 
@@ -491,4 +493,4 @@ This project was developed with assistance from [Claude](https://claude.ai) (Ant
 
 For general support and feature requests, please post on the [image.sc forum](https://forum.image.sc/) with the `#qupath` tag and mention `@Mike_Nelson` to flag the topic for my attention.
 
-- **Bug reports**: [GitHub Issues](https://github.com/kgallik/QuPath_Confusion_Matrix_Extension/issues)
+- **Bug reports**: [GitHub Issues](https://github.com/uw-loci/qupath-extension-confusion-matrix/issues)
