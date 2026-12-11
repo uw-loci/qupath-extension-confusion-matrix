@@ -20,7 +20,8 @@ import java.util.*;
  * <p>
  * Ground truth is built in two passes: point annotations first (more specific),
  * then unlocked area annotations (broader). Cells already labeled by a point
- * are not relabeled by an area annotation. Locked annotations are skipped.
+ * are not relabeled by an area annotation. Locked area annotations are skipped;
+ * point annotations count whatever their lock state.
  * <p>
  * Supports any number of classes that exist in both cells and ground truth annotations.
  * Can handle both full composite class names (e.g., "Macrophage: FoxP3") and
@@ -306,10 +307,9 @@ public class MultiClassAnalyzer {
             for (int i = 0; i < effectiveClasses.size(); i++) {
                 effectiveClassIndex.put(effectiveClasses.get(i), i);
             }
-            logger.warn("Added {} prediction classes from labeled cells that had no ground truth points: {}",
+            logger.warn("Added {} prediction classes that are not in the selected class list: {}",
                     additionalPredictionClasses.size(), additionalPredictionClasses);
-            logger.warn("Metrics may differ if these classes are excluded. " +
-                    "Consider adding ground truth points for these classes for consistent analysis.");
+            logger.warn("Their cells count as errors for the true class.");
         }
 
         // Build confusion matrix with effective class list
@@ -351,7 +351,7 @@ public class MultiClassAnalyzer {
             }
 
             if (predClassIdx == null) {
-                // This shouldn't happen now since we expanded the class list
+                // Unreachable: effectiveClasses holds every prediction class of a labeled cell
                 logger.warn("Unexpected: labeled cell has prediction class not in effective classes");
                 unlabeled++;
                 continue;

@@ -82,13 +82,13 @@ public final class ProbabilityMetricsResult {
         return numClasses;
     }
 
-    /** Macro-averaged AUC-ROC across all classes. */
+    /** @return mean AUC-ROC over all classes; NaN if any class has no positive or no negative objects */
     public double macroAucRoc() {
         if (aucRoc.isEmpty()) return Double.NaN;
         return aucRoc.values().stream().mapToDouble(Double::doubleValue).average().orElse(Double.NaN);
     }
 
-    /** Macro-averaged PR-AUC across all classes. */
+    /** @return mean average precision over all classes; NaN if any class has no positive or no negative objects */
     public double macroPrAuc() {
         if (prAuc.isEmpty()) return Double.NaN;
         return prAuc.values().stream().mapToDouble(Double::doubleValue).average().orElse(Double.NaN);

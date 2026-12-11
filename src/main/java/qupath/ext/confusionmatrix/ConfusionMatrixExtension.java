@@ -17,17 +17,13 @@ import qupath.lib.gui.extensions.QuPathExtension;
 import java.util.ResourceBundle;
 
 /**
- * QuPath extension for interactive confusion matrix analysis.
- * <p>
- * This extension enables users to evaluate classifier performance by comparing
- * automated cell classifications against manually labeled ground truth points.
- * <p>
- * Key features:
+ * Evaluates object classifications against ground truth by building an N x N confusion matrix.
+ * Ground truth comes from point annotations (any lock state) and unlocked, classified area annotations.
  * <ul>
- *   <li>Visual confusion matrix display with color-coded cells</li>
- *   <li>Interactive cell selection in QuPath by clicking matrix quadrants</li>
- *   <li>Performance metrics: accuracy, precision, recall, F1, specificity</li>
- *   <li>Persistent preferences for class names</li>
+ *   <li>Color-coded matrix; click a cell to select those objects in QuPath and step through them</li>
+ *   <li>Overall, macro and per-class metrics, optional bootstrap confidence intervals</li>
+ *   <li>Project-wide analysis with per-image outlier flags</li>
+ *   <li>Probability metrics (log-loss, Brier, AUC) for OpenCV object classifiers</li>
  * </ul>
  *
  * @author Michael Nelson
@@ -85,7 +81,7 @@ public class ConfusionMatrixExtension implements QuPathExtension, GitHubProject 
         // Create or get the top level Extensions > Confusion Matrix menu
         var extensionMenu = qupath.getMenu("Extensions>" + EXTENSION_NAME, true);
 
-        // 1) Analyze Current Image (requires an image to be open)
+        // Single-image analysis (enabled when an image is open)
         MenuItem analyzeItem = new MenuItem(resources.getString("menu.analyze"));
         // Only require an image to be open - the dialog handles validation
         analyzeItem.disableProperty().bind(qupath.imageDataProperty().isNull());

@@ -16,9 +16,8 @@ import java.util.*;
  *   <li>Returns sorted distributions for percentile-based confidence intervals</li>
  * </ol>
  * <p>
- * This answers: "How stable are these metric values given the sample of ground truth
- * annotations we have?" This is especially valuable when sample sizes are small or
- * class imbalance exists.
+ * Shows how much each metric moves when the labeled cells are resampled. Cells are
+ * treated as independent.
  *
  * @author Michael Nelson
  */
@@ -132,15 +131,9 @@ public class BootstrapAnalyzer {
             MultiClassConfusionMatrix resampled = MultiClassConfusionMatrix.fromCounts(
                     classNames, resampledCounts, 0, totalLabeled);
 
-            // Compute and store all metrics
-            distributions.get(ACCURACY)[iter] = resampled.getOverallAccuracy();
-            distributions.get(BALANCED_ACCURACY)[iter] = resampled.getBalancedAccuracy();
-            distributions.get(MACRO_PRECISION)[iter] = resampled.getMacroPrecision();
-            distributions.get(MACRO_RECALL)[iter] = resampled.getMacroRecall();
-            distributions.get(MACRO_F1)[iter] = resampled.getMacroF1();
-            distributions.get(MACRO_SPECIFICITY)[iter] = resampled.getMacroSpecificity();
-            distributions.get(MCC)[iter] = resampled.getMatthewsCorrelationCoefficient();
-            distributions.get(COHENS_KAPPA)[iter] = resampled.getCohensKappa();
+            for (String metric : ALL_METRICS) {
+                distributions.get(metric)[iter] = metricValue(resampled, metric);
+            }
         }
 
         // Step 4: Sort each distribution for percentile-based CI computation
@@ -152,5 +145,26 @@ public class BootstrapAnalyzer {
                 numIterations, Math.round(confidenceLevel * 100), totalLabeled);
 
         return new BootstrapResult(distributions, numIterations, confidenceLevel);
+    }
+
+    /**
+     * Returns the value of one bootstrapped metric for a matrix.
+     *
+     * @param matrix the confusion matrix
+     * @param metric one of {@link #ALL_METRICS}
+     * @return the metric value
+     */
+    public static double metricValue(MultiClassConfusionMatrix matrix, String metric) {
+        return switch (metric) {
+            case ACCURACY -> matrix.getOverallAccuracy();
+            case BALANCED_ACCURACY -> matrix.getBalancedAccuracy();
+            case MACRO_PRECISION -> matrix.getMacroPrecision();
+            case MACRO_RECALL -> matrix.getMacroRecall();
+            case MACRO_F1 -> matrix.getMacroF1();
+            case MACRO_SPECIFICITY -> matrix.getMacroSpecificity();
+            case MCC -> matrix.getMatthewsCorrelationCoefficient();
+            case COHENS_KAPPA -> matrix.getCohensKappa();
+            default -> throw new IllegalArgumentException("Unknown metric: " + metric);
+        };
     }
 }

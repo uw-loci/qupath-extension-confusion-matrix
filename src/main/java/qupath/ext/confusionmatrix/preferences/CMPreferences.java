@@ -82,86 +82,104 @@ public class CMPreferences {
 
     // === Property accessors (for UI binding) ===
 
+    /** @return the persistent positive-class name property (not read by the dialogs); null before installPreferences() */
     public static StringProperty positiveClassProperty() {
         return positiveClassProperty;
     }
 
+    /** @return the persistent negative-prefix property (not read by the dialogs); null before installPreferences() */
     public static StringProperty negativePrefixProperty() {
         return negativePrefixProperty;
     }
 
+    /** @return the persistent show-normalized property (not read by the dialogs); null before installPreferences() */
     public static BooleanProperty showNormalizedProperty() {
         return showNormalizedProperty;
     }
 
+    /** @return the persistent "apply to all detections" property; null before installPreferences() */
     public static BooleanProperty applyToAllDetectionsProperty() {
         return applyToAllDetectionsProperty;
     }
 
+    /** @return the persistent dialog width property; null before installPreferences() */
     public static DoubleProperty dialogWidthProperty() {
         return dialogWidthProperty;
     }
 
+    /** @return the persistent dialog height property; null before installPreferences() */
     public static DoubleProperty dialogHeightProperty() {
         return dialogHeightProperty;
     }
 
     // === Convenience value getters ===
 
+    /** @return the saved positive-class name, or the default before installPreferences() */
     public static String getPositiveClass() {
         return positiveClassProperty != null ? positiveClassProperty.get() : DEFAULT_POSITIVE_CLASS;
     }
 
+    /** @param className positive-class name to save; ignored before installPreferences() */
     public static void setPositiveClass(String className) {
         if (positiveClassProperty != null) {
             positiveClassProperty.set(className);
         }
     }
 
+    /** @return the saved negative prefix, or the default before installPreferences() */
     public static String getNegativePrefix() {
         return negativePrefixProperty != null ? negativePrefixProperty.get() : DEFAULT_NEGATIVE_PREFIX;
     }
 
+    /** @param prefix negative prefix to save; ignored before installPreferences() */
     public static void setNegativePrefix(String prefix) {
         if (negativePrefixProperty != null) {
             negativePrefixProperty.set(prefix);
         }
     }
 
+    /** @return the saved show-normalized flag, or the default before installPreferences() */
     public static boolean isShowNormalized() {
         return showNormalizedProperty != null ? showNormalizedProperty.get() : DEFAULT_SHOW_NORMALIZED;
     }
 
+    /** @param normalized show-normalized flag to save; ignored before installPreferences() */
     public static void setShowNormalized(boolean normalized) {
         if (showNormalizedProperty != null) {
             showNormalizedProperty.set(normalized);
         }
     }
 
+    /** @return true to analyze all detections rather than cells only; the default before installPreferences() */
     public static boolean isApplyToAllDetections() {
         return applyToAllDetectionsProperty != null ? applyToAllDetectionsProperty.get() : DEFAULT_APPLY_TO_ALL_DETECTIONS;
     }
 
+    /** @param applyToAll true to analyze all detections; ignored before installPreferences() */
     public static void setApplyToAllDetections(boolean applyToAll) {
         if (applyToAllDetectionsProperty != null) {
             applyToAllDetectionsProperty.set(applyToAll);
         }
     }
 
+    /** @return the saved dialog width in pixels, or the default before installPreferences() */
     public static double getDialogWidth() {
         return dialogWidthProperty != null ? dialogWidthProperty.get() : DEFAULT_DIALOG_WIDTH;
     }
 
+    /** @param width dialog width in pixels to save; ignored before installPreferences() */
     public static void setDialogWidth(double width) {
         if (dialogWidthProperty != null) {
             dialogWidthProperty.set(width);
         }
     }
 
+    /** @return the saved dialog height in pixels, or the default before installPreferences() */
     public static double getDialogHeight() {
         return dialogHeightProperty != null ? dialogHeightProperty.get() : DEFAULT_DIALOG_HEIGHT;
     }
 
+    /** @param height dialog height in pixels to save; ignored before installPreferences() */
     public static void setDialogHeight(double height) {
         if (dialogHeightProperty != null) {
             dialogHeightProperty.set(height);
@@ -170,42 +188,37 @@ public class CMPreferences {
 
     // === Bootstrap preferences ===
 
+    /** @return the persistent bootstrap iteration count property; null before installPreferences() */
     public static IntegerProperty bootstrapIterationsProperty() {
         return bootstrapIterationsProperty;
     }
 
+    /** @return the persistent bootstrap confidence level property; null before installPreferences() */
     public static DoubleProperty bootstrapConfidenceProperty() {
         return bootstrapConfidenceProperty;
     }
 
+    /** @return the saved number of bootstrap iterations, or the default before installPreferences() */
     public static int getBootstrapIterations() {
         return bootstrapIterationsProperty != null ? bootstrapIterationsProperty.get() : DEFAULT_BOOTSTRAP_ITERATIONS;
     }
 
+    /** @param iterations number of bootstrap iterations to save; ignored before installPreferences() */
     public static void setBootstrapIterations(int iterations) {
         if (bootstrapIterationsProperty != null) {
             bootstrapIterationsProperty.set(iterations);
         }
     }
 
+    /** @return the saved bootstrap confidence level (0-1), or the default before installPreferences() */
     public static double getBootstrapConfidence() {
         return bootstrapConfidenceProperty != null ? bootstrapConfidenceProperty.get() : DEFAULT_BOOTSTRAP_CONFIDENCE;
     }
 
+    /** @param confidence confidence level (0-1) to save; ignored before installPreferences() */
     public static void setBootstrapConfidence(double confidence) {
         if (bootstrapConfidenceProperty != null) {
             bootstrapConfidenceProperty.set(confidence);
         }
-    }
-
-    /**
-     * Resets all preferences to their default values.
-     */
-    public static void resetToDefaults() {
-        setPositiveClass(DEFAULT_POSITIVE_CLASS);
-        setNegativePrefix(DEFAULT_NEGATIVE_PREFIX);
-        setShowNormalized(DEFAULT_SHOW_NORMALIZED);
-        setApplyToAllDetections(DEFAULT_APPLY_TO_ALL_DETECTIONS);
-        logger.info("Confusion Matrix preferences reset to defaults");
     }
 }

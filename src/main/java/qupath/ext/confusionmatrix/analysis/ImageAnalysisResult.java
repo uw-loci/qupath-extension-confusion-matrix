@@ -109,7 +109,7 @@ public class ImageAnalysisResult {
      * Marks a metric as an outlier.
      *
      * @param metricName the metric that is an outlier
-     * @param zScore the z-score for this metric
+     * @param zScore severity: |z| for the z-score methods, IQR units below Q1 for the IQR method
      */
     public void markOutlier(String metricName, double zScore) {
         outlierMetrics.add(metricName.toLowerCase(Locale.ROOT));
@@ -151,10 +151,10 @@ public class ImageAnalysisResult {
     }
 
     /**
-     * Gets the maximum z-score across all outlier metrics.
-     * Useful for color-coding severity.
+     * Gets the largest outlier severity across all flagged metrics, used to color-code the row.
      *
-     * @return the maximum absolute z-score, or 0 if not an outlier
+     * @return the maximum absolute severity (z-score, or IQR units below Q1 for the IQR method),
+     *         or 0 if not an outlier
      */
     public double getMaxZScore() {
         return maxZScore;

@@ -153,16 +153,17 @@ public class CSVExporter {
                 writer.write(String.format(Locale.ROOT, "# %d iterations, %.0f%% confidence level",
                         bootstrap.getNumIterations(), bootstrap.getConfidenceLevel() * 100));
                 writer.newLine();
-                writer.write("Metric,Point Estimate,Lower CI,Upper CI,Std Error");
+                writer.write("Metric,Value,Bootstrap Median,Lower CI,Upper CI,Std Error");
                 writer.newLine();
 
                 for (String metricKey : BootstrapAnalyzer.ALL_METRICS) {
                     if (bootstrap.hasMetric(metricKey)) {
                         double[] ci = bootstrap.getConfidenceInterval(metricKey);
                         String displayName = BootstrapAnalyzer.METRIC_DISPLAY_NAMES.get(metricKey);
-                        writer.write(String.format(Locale.ROOT, "%s,%.4f,%.4f,%.4f,%.4f",
+                        writer.write(String.format(Locale.ROOT, "%s,%.4f,%.4f,%.4f,%.4f,%.4f",
                                 escapeCSV(displayName),
-                                bootstrap.getPointEstimate(metricKey),
+                                BootstrapAnalyzer.metricValue(matrix, metricKey),
+                                bootstrap.getBootstrapMedian(metricKey),
                                 ci[0], ci[1],
                                 bootstrap.getStandardError(metricKey)));
                         writer.newLine();

@@ -25,10 +25,12 @@ public class ProjectAnalysisResult {
     private final List<List<Map<Integer, Integer>>> cellBreakdown;
 
     /**
-     * Creates a project analysis result by aggregating multiple image results.
+     * Creates a project result from an already aggregated matrix.
      *
      * @param imageResults list of per-image analysis results
-     * @param allClasses ordered list of all classes to include (union across images)
+     * @param allClasses ordered class list of the aggregated matrix
+     * @param aggregatedMatrix the pooled matrix
+     * @param cellBreakdown per matrix cell, image index to cell count
      * @param analysisTimeMs total analysis time in milliseconds
      */
     private ProjectAnalysisResult(List<ImageAnalysisResult> imageResults,
@@ -47,8 +49,9 @@ public class ProjectAnalysisResult {
      * Aggregates multiple image results into a single project result.
      *
      * @param imageResults list of per-image analysis results
-     * @param allClasses ordered list of all classes to include
-     * @param analysisTimeMs total analysis time
+     * @param allClasses ordered list of selected classes; prediction-only classes found in
+     *                   any image (such as None) are appended
+     * @param analysisTimeMs total analysis time in milliseconds
      * @return the aggregated project result
      */
     public static ProjectAnalysisResult aggregate(
@@ -56,9 +59,24 @@ public class ProjectAnalysisResult {
             List<String> allClasses,
             long analysisTimeMs) {
 
+        // Prediction-only classes from any image (such as None for unclassified cells)
+        // are appended, so their cells still count as errors in the pooled matrix.
+        Set<String> extraClasses = new TreeSet<>();
+        for (ImageAnalysisResult imgResult : imageResults) {
+            MultiClassConfusionMatrix imgMatrix = imgResult.getMatrix();
+            if (imgMatrix != null) {
+                for (String name : imgMatrix.getClassNames()) {
+                    if (!allClasses.contains(name)) {
+                        extraClasses.add(name);
+                    }
+                }
+            }
+        }
+        List<String> classes = new ArrayList<>(allClasses);
+        classes.addAll(extraClasses);
+        allClasses = classes;
         int n = allClasses.size();
 
-        // Build class name to index map for the unified class list
         Map<String, Integer> classIndex = new HashMap<>();
         for (int i = 0; i < n; i++) {
             classIndex.put(allClasses.get(i), i);
@@ -100,7 +118,7 @@ public class ProjectAnalysisResult {
             // Map this image's matrix to the unified class list
             for (int i = 0; i < imgClasses.size(); i++) {
                 Integer newI = classIndex.get(imgClasses.get(i));
-                if (newI == null) continue; // Class not in selected list
+                if (newI == null) continue; // Not expected: allClasses includes every image's classes
 
                 for (int j = 0; j < imgClasses.size(); j++) {
                     Integer newJ = classIndex.get(imgClasses.get(j));

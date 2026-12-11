@@ -6,7 +6,7 @@ import java.util.*;
  * Immutable container for bootstrap confidence interval results.
  * <p>
  * Holds sorted bootstrap distributions for each metric, allowing computation
- * of confidence intervals via the percentile method, point estimates (median),
+ * of confidence intervals via the percentile method, bootstrap medians,
  * and standard errors.
  *
  * @author Michael Nelson
@@ -56,12 +56,12 @@ public class BootstrapResult {
     }
 
     /**
-     * Gets the point estimate (median) of the bootstrap distribution for a metric.
+     * Gets the median of the bootstrap distribution for a metric.
      *
      * @param metric the metric name
      * @return median of the bootstrap distribution, or Double.NaN if not found
      */
-    public double getPointEstimate(String metric) {
+    public double getBootstrapMedian(String metric) {
         double[] dist = distributions.get(metric);
         if (dist == null || dist.length == 0) {
             return Double.NaN;

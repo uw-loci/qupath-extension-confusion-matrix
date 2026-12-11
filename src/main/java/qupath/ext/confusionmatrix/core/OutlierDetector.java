@@ -12,7 +12,7 @@ import java.util.*;
  * Supports multiple detection methods:
  * <ul>
  *   <li>Z-score based: flags values more than N standard deviations from mean</li>
- *   <li>IQR based: flags values outside 1.5x interquartile range</li>
+ *   <li>IQR based: flags values below Q1 - 1.5 x IQR (Tukey's lower fence)</li>
  * </ul>
  * <p>
  * Outliers are detected on the LOW end only (poor performance), since high
@@ -46,10 +46,12 @@ public class OutlierDetector {
             this.threshold = threshold;
         }
 
+        /** @return the label shown in the method selector */
         public String getDisplayName() {
             return displayName;
         }
 
+        /** @return the number of standard deviations, or the IQR multiplier for {@link #IQR} */
         public double getThreshold() {
             return threshold;
         }
@@ -159,8 +161,10 @@ public class OutlierDetector {
             // Only flag if BELOW the mean (low performance is bad)
             if (zScore < -threshold) {
                 result.markOutlier(metric, zScore);
-                logger.debug("Outlier detected: {} {} = {:.4f} (z-score: {:.2f})",
-                        result.getImageName(), metric, value, zScore);
+                logger.debug("Outlier detected: {} {} = {} (z-score: {})",
+                        result.getImageName(), metric,
+                        String.format(Locale.ROOT, "%.4f", value),
+                        String.format(Locale.ROOT, "%.2f", zScore));
             }
         }
     }
@@ -197,11 +201,13 @@ public class OutlierDetector {
             double value = result.getMetric(metric);
 
             if (value < lowerBound) {
-                // Calculate equivalent z-score for consistent severity indication
+                // Severity = distance below Q1 in IQR units (not a z-score; the color scale treats it as one)
                 double zEquivalent = (q1 - value) / iqr;
                 result.markOutlier(metric, zEquivalent);
-                logger.debug("Outlier detected: {} {} = {:.4f} (below IQR lower bound {:.4f})",
-                        result.getImageName(), metric, value, lowerBound);
+                logger.debug("Outlier detected: {} {} = {} (below IQR lower bound {})",
+                        result.getImageName(), metric,
+                        String.format(Locale.ROOT, "%.4f", value),
+                        String.format(Locale.ROOT, "%.4f", lowerBound));
             }
         }
     }

@@ -12,10 +12,10 @@ import java.util.*;
  * <p>
  * Metrics computed:
  * <ul>
- *   <li><b>Log-Loss</b> (cross-entropy) - measures confidence calibration</li>
+ *   <li><b>Log-Loss</b> (cross-entropy) - penalizes confident wrong predictions</li>
  *   <li><b>Brier Score</b> - mean squared error of probability estimates</li>
  *   <li><b>AUC-ROC</b> - area under ROC curve, per-class (one-vs-rest)</li>
- *   <li><b>PR-AUC</b> - area under precision-recall curve, per-class (one-vs-rest)</li>
+ *   <li><b>PR-AUC</b> - average precision (area under the precision-recall curve), per-class (one-vs-rest)</li>
  *   <li><b>Calibration</b> - predicted vs actual probability bins per class</li>
  * </ul>
  *
@@ -125,7 +125,7 @@ public final class ProbabilityMetrics {
     /**
      * Computes log-loss (cross-entropy loss).
      * <p>
-     * Formula: -1/N * sum(log(max(p_true, epsilon)))
+     * Formula: -1/N * sum(log(clamp(p_true, epsilon, 1 - epsilon)))
      */
     private static double computeLogLoss(List<double[]> probs, List<Integer> trueClass, int k) {
         double sum = 0;
@@ -167,26 +167,22 @@ public final class ProbabilityMetrics {
     }
 
     /**
-     * Computes the area under the ROC curve using the trapezoidal rule.
-     * <p>
-     * Sorts samples by descending score, then sweeps a threshold to compute
-     * (FPR, TPR) pairs.
+     * Area under the ROC curve (trapezoidal rule). Objects with equal scores share one
+     * threshold step, so a tied positive/negative pair counts as one half.
+     *
+     * @param scores predicted probability of the class for each object
+     * @param labels true where the object's ground truth is the class
+     * @return the area, or NaN if there are no positives or no negatives
      */
-    private static double computeAucRoc(double[] scores, boolean[] labels) {
+    static double computeAucRoc(double[] scores, boolean[] labels) {
         int n = scores.length;
-
-        // Create indices sorted by descending score
-        Integer[] indices = new Integer[n];
-        for (int i = 0; i < n; i++) indices[i] = i;
-        Arrays.sort(indices, (a, b) -> Double.compare(scores[b], scores[a]));
+        Integer[] indices = sortedByDescendingScore(scores);
 
         int totalPositive = 0;
-        int totalNegative = 0;
         for (boolean label : labels) {
             if (label) totalPositive++;
-            else totalNegative++;
         }
-
+        int totalNegative = n - totalPositive;
         if (totalPositive == 0 || totalNegative == 0) {
             return Double.NaN;
         }
@@ -196,74 +192,68 @@ public final class ProbabilityMetrics {
         int fp = 0;
         double prevFpr = 0;
         double prevTpr = 0;
-
-        for (int i = 0; i < n; i++) {
-            if (labels[indices[i]]) {
-                tp++;
-            } else {
-                fp++;
+        int i = 0;
+        while (i < n) {
+            double score = scores[indices[i]];
+            while (i < n && scores[indices[i]] == score) {
+                if (labels[indices[i]]) tp++;
+                else fp++;
+                i++;
             }
-
             double tpr = (double) tp / totalPositive;
             double fpr = (double) fp / totalNegative;
-
-            // Trapezoidal area
             auc += (fpr - prevFpr) * (tpr + prevTpr) / 2.0;
-
             prevFpr = fpr;
             prevTpr = tpr;
         }
-
         return auc;
     }
 
     /**
-     * Computes the area under the precision-recall curve using the trapezoidal rule.
-     * <p>
-     * Sorts samples by descending score, then sweeps a threshold to compute
-     * (Recall, Precision) pairs.
+     * Area under the precision-recall curve as average precision: the sum over distinct
+     * score thresholds of (recall gained) x (precision at that threshold).
+     *
+     * @param scores predicted probability of the class for each object
+     * @param labels true where the object's ground truth is the class
+     * @return the average precision, or NaN if there are no positives
      */
-    private static double computePrAuc(double[] scores, boolean[] labels) {
+    static double computePrAuc(double[] scores, boolean[] labels) {
         int n = scores.length;
-
-        // Create indices sorted by descending score
-        Integer[] indices = new Integer[n];
-        for (int i = 0; i < n; i++) indices[i] = i;
-        Arrays.sort(indices, (a, b) -> Double.compare(scores[b], scores[a]));
+        Integer[] indices = sortedByDescendingScore(scores);
 
         int totalPositive = 0;
         for (boolean label : labels) {
             if (label) totalPositive++;
         }
-
         if (totalPositive == 0) {
             return Double.NaN;
         }
 
-        double auc = 0;
+        double ap = 0;
         int tp = 0;
         int fp = 0;
         double prevRecall = 0;
-        double prevPrecision = 1.0; // Start at precision=1 when recall=0
-
-        for (int i = 0; i < n; i++) {
-            if (labels[indices[i]]) {
-                tp++;
-            } else {
-                fp++;
+        int i = 0;
+        while (i < n) {
+            double score = scores[indices[i]];
+            while (i < n && scores[indices[i]] == score) {
+                if (labels[indices[i]]) tp++;
+                else fp++;
+                i++;
             }
-
             double recall = (double) tp / totalPositive;
             double precision = (double) tp / (tp + fp);
-
-            // Trapezoidal area
-            auc += (recall - prevRecall) * (precision + prevPrecision) / 2.0;
-
+            ap += (recall - prevRecall) * precision;
             prevRecall = recall;
-            prevPrecision = precision;
         }
+        return ap;
+    }
 
-        return auc;
+    private static Integer[] sortedByDescendingScore(double[] scores) {
+        Integer[] indices = new Integer[scores.length];
+        for (int i = 0; i < scores.length; i++) indices[i] = i;
+        Arrays.sort(indices, (a, b) -> Double.compare(scores[b], scores[a]));
+        return indices;
     }
 
     /**

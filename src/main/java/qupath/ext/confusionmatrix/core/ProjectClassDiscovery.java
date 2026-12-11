@@ -124,7 +124,7 @@ public class ProjectClassDiscovery {
                         // Union: add all matching classes
                         union.addAll(cd.getMatchingClasses());
 
-                        // Track cell-only and point-only across all images
+                        // Track cell-only and ground-truth-only across all images
                         cellOnly.addAll(cd.getCellOnlyClasses());
                         groundTruthOnly.addAll(cd.getGroundTruthOnlyClasses());
 
@@ -158,7 +158,7 @@ public class ProjectClassDiscovery {
             intersection = new TreeSet<>();
         }
 
-        // Remove classes that appear in matching from cell-only and point-only
+        // Remove classes that matched in any image from cell-only and ground-truth-only
         cellOnly.removeAll(union);
         groundTruthOnly.removeAll(union);
 
@@ -241,7 +241,9 @@ public class ProjectClassDiscovery {
     }
 
     /**
-     * Returns classes that appear only in cells (not in any ground truth annotations) across all images.
+     * Returns classes found on cells but never matched to ground truth in the same image.
+     * A class can appear in both this set and {@link #getGroundTruthOnlyClasses()} when it is
+     * predicted in one image and annotated in another.
      * @return sorted set of cell-only class names
      */
     public Set<String> getCellOnlyClasses() {
@@ -249,7 +251,9 @@ public class ProjectClassDiscovery {
     }
 
     /**
-     * Returns classes that appear only in ground truth annotations (not in any cells) across all images.
+     * Returns classes found in ground truth but never matched to cells in the same image.
+     * A class can appear in both this set and {@link #getCellOnlyClasses()} when it is
+     * annotated in one image and predicted in another.
      * @return sorted set of ground-truth-only class names
      */
     public Set<String> getGroundTruthOnlyClasses() {

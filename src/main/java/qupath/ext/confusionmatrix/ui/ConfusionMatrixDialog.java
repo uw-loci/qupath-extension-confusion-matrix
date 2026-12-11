@@ -119,7 +119,7 @@ public class ConfusionMatrixDialog {
     private ConfusionMatrixDialog(QuPathGUI qupath, ImageData<BufferedImage> imageData) {
         this.qupath = qupath;
         this.imageData = imageData;
-        // Initial discovery uses defaults - will be re-run when dialog opens
+        // Split off, All Detections from the saved preference; the checkboxes and Refresh re-run discovery
         this.classDiscovery = ClassDiscovery.discover(imageData, false, CMPreferences.isApplyToAllDetections());
     }
 
@@ -323,9 +323,10 @@ public class ConfusionMatrixDialog {
         bootstrapCheckBox = new CheckBox("Bootstrap CIs");
         bootstrapCheckBox.setSelected(false);
         bootstrapCheckBox.setTooltip(new Tooltip(
-                "Compute bootstrap confidence intervals by resampling\n" +
-                "ground truth annotations with replacement (N=1000 iterations).\n" +
-                "Shows how stable metric values are given the sample."));
+                "Bootstrap confidence intervals: labeled cells are resampled\n" +
+                "with replacement (default 1000 iterations, 95% interval).\n" +
+                "Cells are treated as independent, so when many cells come\n" +
+                "from one annotation or one image the interval is too narrow."));
         bootstrapCheckBox.setOnAction(e -> {
             if (bootstrapCheckBox.isSelected()) {
                 runBootstrap();
@@ -354,7 +355,7 @@ public class ConfusionMatrixDialog {
         helpLink.setOnAction(e -> {
             try {
                 Desktop.getDesktop().browse(
-                        new URI("https://github.com/kgallik/QuPath_Confusion_Matrix_Extension"));
+                        new URI("https://github.com/uw-loci/qupath-extension-confusion-matrix"));
             } catch (Exception ex) {
                 logger.error("Error opening GitHub link", ex);
             }
@@ -528,9 +529,9 @@ public class ConfusionMatrixDialog {
 
             String message;
             if (classDiscovery.hasNullAndIgnoreConsolidation()) {
-                message = "Unclassified (null) and Ignore* are treated as equivalent under 'None'.";
+                message = "Unclassified (null) objects and classes starting with 'Ignore' are counted as 'None'.";
             } else if (classDiscovery.hasIgnoreClassifications()) {
-                message = "Ignore* classifications treated as 'None'.";
+                message = "Classes starting with 'Ignore' are counted as 'None'.";
             } else {
                 message = "Unclassified (null) objects shown as 'None'.";
             }
@@ -570,7 +571,7 @@ public class ConfusionMatrixDialog {
             warningBox.getChildren().add(explanation);
         }
 
-        // Point-only classes
+        // Ground-truth-only classes
         if (!classDiscovery.getGroundTruthOnlyClasses().isEmpty()) {
             if (hasWarnings) {
                 warningBox.getChildren().add(new Separator());
@@ -706,7 +707,7 @@ public class ConfusionMatrixDialog {
      * Formats a metric value with optional bootstrap confidence interval.
      *
      * @param metricKey the bootstrap metric key
-     * @param value the point estimate value
+     * @param value the metric value measured on the full matrix
      * @return formatted string, e.g. "0.847 (0.812 - 0.879)" or just "0.847"
      */
     private String formatMetricWithCI(String metricKey, double value) {
@@ -758,7 +759,7 @@ public class ConfusionMatrixDialog {
             sb.append("--- BOOTSTRAP CONFIDENCE INTERVALS ---\n");
             sb.append(String.format("# %d iterations, %.0f%% CI\n",
                     bootstrapResult.getNumIterations(), bootstrapResult.getConfidenceLevel() * 100));
-            sb.append(String.format("%-20s %10s %12s %10s\n", "Metric", "Estimate", "CI", "Std Error"));
+            sb.append(String.format("%-20s %10s %12s %10s\n", "Metric", "Median", "CI", "Std Error"));
             for (String metricKey : BootstrapAnalyzer.ALL_METRICS) {
                 if (bootstrapResult.hasMetric(metricKey)) {
                     double[] ci = bootstrapResult.getConfidenceInterval(metricKey);
@@ -766,7 +767,7 @@ public class ConfusionMatrixDialog {
                     if (displayName.length() > 20) displayName = displayName.substring(0, 17) + "...";
                     sb.append(String.format("%-20s %10.4f  [%.4f, %.4f] %10.4f\n",
                             displayName,
-                            bootstrapResult.getPointEstimate(metricKey),
+                            bootstrapResult.getBootstrapMedian(metricKey),
                             ci[0], ci[1],
                             bootstrapResult.getStandardError(metricKey)));
                 }
@@ -1045,23 +1046,23 @@ public class ConfusionMatrixDialog {
         // Primary recommended metrics (Metrics Reloaded)
         addMetricRowWithTooltip("Balanced Accuracy",
                 formatMetricWithCI(BootstrapAnalyzer.BALANCED_ACCURACY, currentMatrix.getBalancedAccuracy()),
-                "Balanced Accuracy = average of per-class Recall (sensitivity).\n\n" +
+                "Balanced Accuracy = average of per-class Recall (sensitivity),\n" +
+                "over the classes that have ground truth.\n\n" +
                 "Why use it?\n" +
                 "- Treats all classes equally regardless of size\n" +
                 "- If one class has 1000 samples and another has 10,\n" +
                 "  both contribute equally to Balanced Accuracy\n" +
-                "- Robust to class imbalance (recommended by Metrics Reloaded)\n\n" +
-                "Interpretation: 0.5 = random guessing, 1.0 = perfect");
+                "- Does not depend on how common each class is\n\n" +
+                "Interpretation: 1/N = chance level for N classes\n" +
+                "(0.5 for two), 1.0 = perfect");
         addMetricRowWithTooltip("MCC",
                 formatMetricWithCI(BootstrapAnalyzer.MCC, currentMatrix.getMatthewsCorrelationCoefficient()),
-                "Matthews Correlation Coefficient (MCC)\n\n" +
-                "Considered one of the most reliable single metrics for classification.\n" +
-                "Uses all four confusion matrix quadrants (TP, TN, FP, FN).\n\n" +
+                "Matthews Correlation Coefficient (multi-class form).\n" +
+                "Uses every cell of the confusion matrix.\n\n" +
                 "Interpretation:\n" +
-                "+1 = perfect prediction\n" +
-                " 0 = no better than random\n" +
-                "-1 = total disagreement (predictions are inverted)\n\n" +
-                "Advantage: Works well even with imbalanced classes.");
+                "+1 = perfect, 0 = no better than chance,\n" +
+                "below 0 = worse than chance\n" +
+                "(the minimum is -1 only for two classes).");
         addMetricRowWithTooltip("Cohen's Kappa",
                 formatMetricWithCI(BootstrapAnalyzer.COHENS_KAPPA, currentMatrix.getCohensKappa()),
                 "Cohen's Kappa measures agreement corrected for chance.\n\n" +
@@ -1083,7 +1084,9 @@ public class ConfusionMatrixDialog {
 
         addMetricRowWithTooltip("Macro Precision",
                 formatMetricWithCI(BootstrapAnalyzer.MACRO_PRECISION, currentMatrix.getMacroPrecision()),
-                "Macro Precision = unweighted average of per-class Precision.\n\n" +
+                "Macro Precision = unweighted average of per-class Precision,\n" +
+                "over classes that have ground truth (prediction-only\n" +
+                "classes such as None are left out).\n\n" +
                 "Precision answers: 'When the classifier predicts class X,\n" +
                 "how often is it correct?'\n\n" +
                 "Precision = TP / (TP + FP)\n\n" +
@@ -1091,7 +1094,9 @@ public class ConfusionMatrixDialog {
                 "Important when false alarms are costly (e.g., unnecessary treatments).");
         addMetricRowWithTooltip("Macro Recall",
                 formatMetricWithCI(BootstrapAnalyzer.MACRO_RECALL, currentMatrix.getMacroRecall()),
-                "Macro Recall = unweighted average of per-class Recall.\n" +
+                "Macro Recall = unweighted average of per-class Recall,\n" +
+                "over classes that have ground truth (prediction-only\n" +
+                "classes such as None are left out).\n" +
                 "(This equals Balanced Accuracy)\n\n" +
                 "Recall answers: 'Of all actual class X samples,\n" +
                 "how many did the classifier find?'\n\n" +
@@ -1141,7 +1146,7 @@ public class ConfusionMatrixDialog {
 
         // Headers with tooltips
         Label classHeader = createBoldLabel("Class");
-        classHeader.setTooltip(new Tooltip("Classification name from ground truth annotations"));
+        classHeader.setTooltip(new Tooltip("Class name (ground truth classes, plus any predicted class found on a labeled cell)"));
         Label nHeader = createBoldLabel("N");
         nHeader.setTooltip(new Tooltip(
                 "N = Sample count (ground truth instances)\n\n" +

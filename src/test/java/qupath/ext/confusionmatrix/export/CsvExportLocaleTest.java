@@ -23,8 +23,8 @@ import qupath.ext.confusionmatrix.probability.ProbabilityMetricsResult;
 
 /**
  * The CSV exports are read by spreadsheets and scripts, so they must not depend
- * on the default locale. Under a decimal-comma locale every metric was written
- * as {@code 0,7500}, which splits one column into two.
+ * on the default locale. String.format without Locale.ROOT writes {@code 0,7500}
+ * under a decimal-comma locale, which splits one column into two.
  */
 class CsvExportLocaleTest {
 
@@ -112,7 +112,7 @@ class CsvExportLocaleTest {
     @ParameterizedTest
     @ValueSource(strings = {"tr-TR", "en-US"})
     void metricLookupIgnoresTheDottedI(String tag) throws Exception {
-        // Lowered under Turkish, "PRECISION" became "prec\u0131s\u0131on" and missed the key.
+        // Under tr-TR, toLowerCase() without Locale.ROOT turns "PRECISION" into "prec\u0131s\u0131on" and misses the key.
         double precision = inLocale(tag, () -> new ImageAnalysisResult(null, matrix()).getMetric("PRECISION"));
         assertThat(precision).isEqualTo(0.75);
     }

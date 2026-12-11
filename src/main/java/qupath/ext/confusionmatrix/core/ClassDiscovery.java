@@ -28,9 +28,9 @@ import java.util.*;
  * Supports both full composite class names (e.g., "Macrophage: FoxP3") and split
  * mode where multi-part classifications are treated as separate classes.
  * <p>
- * Note: Unclassified objects (null PathClass) and "Ignore*" classifications are both
- * represented as "None". This matches QuPath's treatment of Ignore* as essentially
- * unclassified for analysis purposes.
+ * Note: unclassified objects (null PathClass) and any class whose name starts with "Ignore"
+ * are both counted as "None". This is this extension's own rule; QuPath itself treats a class
+ * as ignored when its name ends with "*".
  *
  * @author Michael Nelson
  * @author Kristin Gallik
@@ -40,14 +40,13 @@ public class ClassDiscovery {
     private static final Logger logger = LoggerFactory.getLogger(ClassDiscovery.class);
 
     /**
-     * The name used to represent unclassified objects (null PathClass) and Ignore* classes.
-     * This matches QuPath's display of unclassified objects.
+     * The name used for unclassified objects (null PathClass) and classes whose name starts with "Ignore".
      */
     public static final String NONE_CLASS = "None";
 
     /**
-     * The prefix used by QuPath for "Ignore" classifications.
-     * Classes starting with this prefix are treated as equivalent to unclassified (None).
+     * Name prefix that marks a class as ignored in this extension (not QuPath's trailing-"*" rule).
+     * Classes starting with this prefix are counted as unclassified (None).
      */
     public static final String IGNORE_PREFIX = "Ignore";
 

@@ -16,7 +16,7 @@ import java.util.Map;
 /**
  * Exports probability-based metrics to CSV format.
  * <p>
- * Follows the same pattern as the existing {@code CSVExporter} for confusion matrix data.
+ * Same section layout as {@code CSVExporter}.
  *
  * @author Michael Nelson
  */
@@ -87,8 +87,8 @@ public final class ProbabilityCSVExporter {
                 double pr = metricsResult.prAuc().getOrDefault(className, Double.NaN);
                 writer.write(String.format(Locale.ROOT, "%s,%.6f,%.6f",
                         escapeCSV(className),
-                        Double.isNaN(roc) ? 0.0 : roc,
-                        Double.isNaN(pr) ? 0.0 : pr));
+                        roc,
+                        pr));
                 writer.newLine();
             }
             writer.newLine();

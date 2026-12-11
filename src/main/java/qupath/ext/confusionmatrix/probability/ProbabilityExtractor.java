@@ -1,7 +1,6 @@
 package qupath.ext.confusionmatrix.probability;
 
 import org.bytedeco.opencv.opencv_core.Mat;
-import org.bytedeco.opencv.opencv_ml.StatModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.lib.classifiers.object.ObjectClassifier;
@@ -9,6 +8,7 @@ import qupath.lib.classifiers.object.ObjectClassifiers;
 import qupath.lib.images.ImageData;
 import qupath.lib.objects.PathObject;
 import qupath.lib.objects.classes.PathClass;
+import qupath.opencv.ml.OpenCVClassifiers;
 import qupath.opencv.ml.objects.features.FeatureExtractor;
 
 import java.awt.image.BufferedImage;
@@ -18,18 +18,19 @@ import java.nio.file.Path;
 import java.util.*;
 
 /**
- * Extracts per-class probability vectors from QuPath classifiers using reflection.
+ * Extracts per-class probability vectors from a QuPath object classifier.
  * <p>
- * This class supports OpenCV ML-based classifiers (RTrees, ANN_MLP, etc.) by
- * reflecting into the internal structure to access the OpenCV StatModel's
- * {@code predict} method with probability output.
+ * Reads the feature extractor and the internal {@code OpenCVStatModel} of an
+ * OpenCVMLClassifier by reflection, then calls QuPath's
+ * {@code OpenCVStatModel.predict(samples, results, probabilities)}. In QuPath this gives
+ * probabilities for RTrees (vote fractions), ANN_MLP and NormalBayes; other model types
+ * are refused. Values are clamped to [0, 1] and normalized to sum to 1.
  * <p>
- * <b>Forward-compatibility:</b> Before using reflection, this class checks whether
- * probability measurements already exist on the objects (e.g., "Classifier: ClassName").
- * If found, those are read directly without reflection.
+ * Before that, measurements named "Classifier: &lt;class&gt;" on the objects (for example
+ * written by a user script; QuPath does not write them) are used if present.
  * <p>
- * <b>Supported classifiers:</b> OpenCVMLClassifier only. DNN classifiers show an
- * explanatory message (different architecture).
+ * Every failure returned to the caller is logged: WARN for an unsupported or missing input,
+ * ERROR for an unexpected failure.
  *
  * @author Michael Nelson
  */
@@ -53,8 +54,7 @@ public final class ProbabilityExtractor {
     }
 
     /**
-     * Extracts probability vectors from the given classifier for all detection objects
-     * in the image.
+     * Extracts per-class probabilities for the cells (or all detections) in the image.
      *
      * @param classifierPath path to the classifier JSON file
      * @param imageData      the image data to extract features from
@@ -65,10 +65,10 @@ public final class ProbabilityExtractor {
                                             ImageData<BufferedImage> imageData,
                                             boolean useAllDetections) {
         if (classifierPath == null) {
-            return new ExtractionResult.Failure("No classifier path specified.");
+            return warnFailure("No classifier path specified.");
         }
         if (imageData == null) {
-            return new ExtractionResult.Failure("No image data available.");
+            return warnFailure("No image data available.");
         }
 
         // Load the classifier
@@ -82,7 +82,7 @@ public final class ProbabilityExtractor {
         }
 
         if (classifier == null) {
-            return new ExtractionResult.Failure("Classifier file could not be read.");
+            return errorFailure("Classifier file could not be read.");
         }
 
         String classifierClassName = classifier.getClass().getName();
@@ -91,15 +91,14 @@ public final class ProbabilityExtractor {
         // Check for DNN classifiers
         if (classifierClassName.contains("Djl") || classifierClassName.contains("DNN")
                 || classifierClassName.contains("Dnn")) {
-            return new ExtractionResult.Failure(
-                    "DNN classifiers are not yet supported for probability extraction.\n" +
-                    "DNN classifiers use a different architecture that would require\n" +
-                    "re-running inference on all image patches, which is too expensive.");
+            return warnFailure(
+                    "Probability metrics are available for OpenCV object classifiers only.\n" +
+                    "This classifier type is not supported: " + classifierClassName);
         }
 
         // Check for OpenCVMLClassifier
         if (!classifierClassName.equals(OPENCV_ML_CLASSIFIER_CLASS)) {
-            return new ExtractionResult.Failure(
+            return warnFailure(
                     "Only OpenCV ML classifiers are supported for probability extraction.\n" +
                     "Detected classifier type: " + classifierClassName);
         }
@@ -111,7 +110,7 @@ public final class ProbabilityExtractor {
 
         if (objects.isEmpty()) {
             String objectType = useAllDetections ? "detections" : "cells";
-            return new ExtractionResult.Failure("No " + objectType + " found in the image.");
+            return warnFailure("No " + objectType + " found in the image.");
         }
 
         // First, check if probability measurements already exist on objects
@@ -126,10 +125,14 @@ public final class ProbabilityExtractor {
     }
 
     /**
-     * Checks if probability measurements already exist as measurement values on the objects.
-     * QuPath stores these as "Classifier: ClassName" measurements when available.
+     * Reads per-class scores from measurements named "Classifier: &lt;class&gt;" (for example
+     * written by a user script; QuPath itself does not write them). Objects missing any of
+     * these measurements are left out.
      *
-     * @return ProbabilityResult if measurements found, null otherwise
+     * @param objects the objects to read
+     * @param classifier the classifier whose class list names the measurements
+     * @return the scores, or null if the first object lacks the first class's measurement
+     *         or no object has all of them
      */
     private static ProbabilityResult tryReadExistingProbabilities(
             List<PathObject> objects, ObjectClassifier<BufferedImage> classifier) {
@@ -195,7 +198,7 @@ public final class ProbabilityExtractor {
             // 1. Get pathClasses field -> List<PathClass>
             Field pathClassesField = findField(classifierClass, "pathClasses");
             if (pathClassesField == null) {
-                return new ExtractionResult.Failure(
+                return errorFailure(
                         "Could not access classifier internals (QuPath version change?).\n" +
                         "Field 'pathClasses' not found in " + classifierClass.getName());
             }
@@ -209,7 +212,7 @@ public final class ProbabilityExtractor {
             // 2. Get featureExtractor field
             Field featureExtractorField = findField(classifierClass, "featureExtractor");
             if (featureExtractorField == null) {
-                return new ExtractionResult.Failure(
+                return errorFailure(
                         "Could not access classifier internals (QuPath version change?).\n" +
                         "Field 'featureExtractor' not found.");
             }
@@ -218,25 +221,15 @@ public final class ProbabilityExtractor {
             FeatureExtractor<BufferedImage> featureExtractor =
                     (FeatureExtractor<BufferedImage>) featureExtractorField.get(classifier);
 
-            // 3. Get the OpenCV classifier (StatModel wrapper)
+            // 3. Get the OpenCVStatModel wrapper
             Field cvClassifierField = findField(classifierClass, "classifier");
             if (cvClassifierField == null) {
-                return new ExtractionResult.Failure(
+                return errorFailure(
                         "Could not access classifier internals (QuPath version change?).\n" +
                         "Field 'classifier' not found.");
             }
             cvClassifierField.setAccessible(true);
             Object cvClassifier = cvClassifierField.get(classifier);
-
-            // The cvClassifier should have a getStatModel() or similar method, or be a wrapper
-            // around OpenCV's StatModel. We need to call predict(samples, results, probabilities).
-            // The internal classifier is typically an OpenCVClassifier that wraps a StatModel.
-            StatModel statModel = extractStatModel(cvClassifier);
-            if (statModel == null) {
-                return new ExtractionResult.Failure(
-                        "Could not extract OpenCV StatModel from classifier internals.\n" +
-                        "The classifier structure may have changed.");
-            }
 
             // 4. Extract features for all objects
             int nFeatures = featureExtractor.nFeatures();
@@ -249,28 +242,21 @@ public final class ProbabilityExtractor {
             // 5. Create OpenCV Mat for samples, extract features directly into it, and predict
             Map<PathObject, double[]> probMap = new LinkedHashMap<>();
 
-            try (Mat samples = new Mat(nObjects, nFeatures, org.bytedeco.opencv.global.opencv_core.CV_32F);
-                 Mat results = new Mat();
-                 Mat probabilities = new Mat()) {
-
-                // Extract features directly into the Mat's FloatBuffer
+            try (Mat samples = new Mat(nObjects, nFeatures, org.bytedeco.opencv.global.opencv_core.CV_32F)) {
                 FloatBuffer featureBuffer = samples.createBuffer();
                 featureExtractor.extractFeatures(imageData, objects, featureBuffer);
-
-                // Call predict with probabilities flag
-                // StatModel.RAW_OUTPUT = 0, StatModel.COMPRESSED_INPUT = 1, etc.
-                // For probability output, we pass the probabilities Mat (non-null)
-                statModel.predict(samples, results, StatModel.RAW_OUTPUT);
-
-                // For some models (RTrees, etc.), we need to call a different method
-                // Try to get probabilities from the prediction
-                // RTrees store votes in the results; we may need to normalize
-                extractProbabilitiesFromPrediction(statModel, samples, results,
-                        probabilities, objects, k, probMap);
+                double[][] probs = predictProbabilities(cvClassifier, samples, k);
+                if (probs == null) {
+                    return warnFailure(
+                            "This classifier type does not report class probabilities.");
+                }
+                for (int i = 0; i < nObjects; i++) {
+                    probMap.put(objects.get(i), probs[i]);
+                }
             }
 
             if (probMap.isEmpty()) {
-                return new ExtractionResult.Failure(
+                return errorFailure(
                         "Probability extraction produced no results.\n" +
                         "The classifier may not support probability output.");
             }
@@ -300,123 +286,57 @@ public final class ProbabilityExtractor {
     }
 
     /**
-     * Extracts the OpenCV StatModel from the internal classifier wrapper.
+     * Predicts per-class probabilities for every row of a sample matrix.
+     *
+     * @param cvClassifier the classifier's internal OpenCV model wrapper
+     * @param samples one row of features per object
+     * @param numClasses number of classes
+     * @return one probability vector per row, or null if the model gives none
      */
-    private static StatModel extractStatModel(Object cvClassifier) {
-        if (cvClassifier instanceof StatModel sm) {
-            return sm;
+    static double[][] predictProbabilities(Object cvClassifier, Mat samples, int numClasses) {
+        if (!(cvClassifier instanceof OpenCVClassifiers.OpenCVStatModel model) || !model.supportsProbabilities()) {
+            return null;
         }
-
-        // Try to find a StatModel field or getStatModel() method
-        try {
-            // Try getStatModel() method first
-            var method = cvClassifier.getClass().getMethod("getStatModel");
-            Object result = method.invoke(cvClassifier);
-            if (result instanceof StatModel sm) {
-                return sm;
+        int n = samples.rows();
+        double[][] out = new double[n][numClasses];
+        try (Mat results = new Mat(); Mat probabilities = new Mat()) {
+            model.predict(samples, results, probabilities);
+            if (probabilities.rows() != n || probabilities.cols() != numClasses) {
+                logger.warn("Classifier returned a {} x {} probability matrix for {} objects and {} classes",
+                        probabilities.rows(), probabilities.cols(), n, numClasses);
+                return null;
             }
-        } catch (NoSuchMethodException ignored) {
-            // Try field access
-        } catch (Exception e) {
-            logger.debug("getStatModel() failed: {}", e.getMessage());
-        }
-
-        // Try reflecting into common field names
-        for (String fieldName : new String[]{"statModel", "model", "classifier"}) {
-            try {
-                Field field = findField(cvClassifier.getClass(), fieldName);
-                if (field != null) {
-                    field.setAccessible(true);
-                    Object fieldValue = field.get(cvClassifier);
-                    if (fieldValue instanceof StatModel sm) {
-                        return sm;
-                    }
-                    // Recurse one level
-                    if (fieldValue != null) {
-                        StatModel nested = extractStatModel(fieldValue);
-                        if (nested != null) return nested;
-                    }
+            var indexer = probabilities.createIndexer();
+            for (int i = 0; i < n; i++) {
+                for (int c = 0; c < numClasses; c++) {
+                    out[i][c] = indexer.getDouble(new long[] {i, c});
                 }
-            } catch (Exception e) {
-                logger.debug("Field {} access failed: {}", fieldName, e.getMessage());
             }
+            indexer.close();
         }
-
-        return null;
+        return out;
     }
 
     /**
-     * Extracts probability values from model prediction output.
-     * <p>
-     * Different OpenCV models produce probabilities differently:
-     * - RTrees: votes per class (need normalization)
-     * - ANN_MLP: direct probability output
-     * - Others: may need special handling
+     * Logs a failure caused by missing or unsupported input at WARN and wraps it.
+     *
+     * @param message the message shown to the user
+     * @return the failure
      */
-    private static void extractProbabilitiesFromPrediction(
-            StatModel statModel,
-            Mat samples, Mat results, Mat probabilities,
-            List<PathObject> objects, int numClasses,
-            Map<PathObject, double[]> probMap) {
+    private static ExtractionResult.Failure warnFailure(String message) {
+        logger.warn("Probability extraction: {}", message);
+        return new ExtractionResult.Failure(message);
+    }
 
-        int nObjects = objects.size();
-        String modelType = statModel.getClass().getSimpleName();
-
-        // Try to predict one sample at a time to get per-sample probabilities
-        // This is more reliable than batch prediction for probability extraction
-        try (Mat singleSample = new Mat(1, samples.cols(), samples.type());
-             Mat singleResult = new Mat();
-             Mat singleProbs = new Mat()) {
-
-            var samplesIndexer = samples.createIndexer();
-
-            for (int i = 0; i < nObjects; i++) {
-                // Copy single row
-                var singleIndexer = singleSample.createIndexer();
-                for (int j = 0; j < samples.cols(); j++) {
-                    singleIndexer.putDouble(new long[]{0, j},
-                            samplesIndexer.getDouble(new long[]{i, j}));
-                }
-                singleIndexer.close();
-
-                // Predict with default flags to get probabilities if available
-                float prediction = statModel.predict(singleSample, singleResult, 0);
-
-                // Check if singleResult has multiple columns (probability output)
-                double[] probs = new double[numClasses];
-
-                if (singleResult.cols() >= numClasses) {
-                    // Model produced per-class output (e.g., ANN_MLP, RTrees votes)
-                    var resultIndexer = singleResult.createIndexer();
-                    for (int c = 0; c < numClasses; c++) {
-                        probs[c] = resultIndexer.getDouble(new long[]{0, c});
-                    }
-                    resultIndexer.close();
-                } else if (singleResult.cols() == 1) {
-                    // Single output - try RAW_OUTPUT mode for vote counts
-                    try (Mat rawResult = new Mat()) {
-                        statModel.predict(singleSample, rawResult, StatModel.RAW_OUTPUT);
-                        if (rawResult.cols() >= numClasses) {
-                            var rawIndexer = rawResult.createIndexer();
-                            for (int c = 0; c < numClasses; c++) {
-                                probs[c] = rawIndexer.getDouble(new long[]{0, c});
-                            }
-                            rawIndexer.close();
-                        } else {
-                            // Fallback: one-hot encode the predicted class
-                            int predicted = Math.round(prediction);
-                            if (predicted >= 0 && predicted < numClasses) {
-                                probs[predicted] = 1.0;
-                            }
-                        }
-                    }
-                }
-
-                probMap.put(objects.get(i), probs);
-            }
-
-            samplesIndexer.close();
-        }
+    /**
+     * Logs an unexpected failure at ERROR and wraps it.
+     *
+     * @param message the message shown to the user
+     * @return the failure
+     */
+    private static ExtractionResult.Failure errorFailure(String message) {
+        logger.error("Probability extraction failed: {}", message);
+        return new ExtractionResult.Failure(message);
     }
 
     /**

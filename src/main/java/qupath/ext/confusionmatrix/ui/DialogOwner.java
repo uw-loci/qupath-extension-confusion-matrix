@@ -17,7 +17,7 @@ import qupath.lib.gui.QuPathGUI;
  * explain why. Giving the dialog an owner fixes it: an owned window always stays above its
  * owner.
  *
- * <p>Same helper as {@code qupath.ext.qpsc.ui.DialogOwner}; keep the copies in step.
+ * <p>The QPSC extension has an identical copy, {@code qupath.ext.qpsc.ui.DialogOwner}.
  */
 public final class DialogOwner {
 

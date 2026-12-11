@@ -167,14 +167,17 @@ public class MultiClassConfusionMatrix {
         return actualIndex == predictedIndex;
     }
 
+    /** @return number of cells with ground truth counted in the matrix */
     public int getTotalLabeled() {
         return totalLabeled;
     }
 
+    /** @return number of cells without usable ground truth */
     public int getTotalUnlabeled() {
         return totalUnlabeled;
     }
 
+    /** @return number of cells (or detections) considered, labeled or not */
     public int getTotalCells() {
         return totalCells;
     }
@@ -270,59 +273,55 @@ public class MultiClassConfusionMatrix {
     }
 
     /**
-     * Calculates macro-averaged precision (unweighted average across classes).
-     * @return macro precision
+     * Macro-averaged precision: the unweighted mean over classes that have ground truth.
+     * @return macro precision, or 0 if no class has ground truth
      */
     public double getMacroPrecision() {
-        if (classNames.isEmpty()) return 0.0;
-
-        double sum = 0.0;
-        for (int i = 0; i < classNames.size(); i++) {
-            sum += getPrecision(i);
-        }
-        return sum / classNames.size();
+        return macroAverage(this::getPrecision);
     }
 
     /**
-     * Calculates macro-averaged recall (unweighted average across classes).
-     * @return macro recall
+     * Macro-averaged recall: the unweighted mean over classes that have ground truth.
+     * @return macro recall, or 0 if no class has ground truth
      */
     public double getMacroRecall() {
-        if (classNames.isEmpty()) return 0.0;
-
-        double sum = 0.0;
-        for (int i = 0; i < classNames.size(); i++) {
-            sum += getRecall(i);
-        }
-        return sum / classNames.size();
+        return macroAverage(this::getRecall);
     }
 
     /**
-     * Calculates macro-averaged F1 score.
-     * @return macro F1
+     * Macro-averaged F1: the unweighted mean over classes that have ground truth.
+     * @return macro F1, or 0 if no class has ground truth
      */
     public double getMacroF1() {
-        if (classNames.isEmpty()) return 0.0;
-
-        double sum = 0.0;
-        for (int i = 0; i < classNames.size(); i++) {
-            sum += getF1Score(i);
-        }
-        return sum / classNames.size();
+        return macroAverage(this::getF1Score);
     }
 
     /**
-     * Calculates macro-averaged specificity (unweighted average across classes).
-     * @return macro specificity
+     * Macro-averaged specificity: the unweighted mean over classes that have ground truth.
+     * @return macro specificity, or 0 if no class has ground truth
      */
     public double getMacroSpecificity() {
-        if (classNames.isEmpty()) return 0.0;
+        return macroAverage(this::getSpecificity);
+    }
 
+    /**
+     * Averages a per-class metric over the classes with at least one ground-truth cell.
+     * A class that only appears as a prediction (such as None for unclassified cells)
+     * is left out; its cells already count as errors in the recall of their true class.
+     *
+     * @param perClass the metric for one class index
+     * @return the unweighted mean, or 0 if no class has ground truth
+     */
+    private double macroAverage(java.util.function.IntToDoubleFunction perClass) {
         double sum = 0.0;
+        int n = 0;
         for (int i = 0; i < classNames.size(); i++) {
-            sum += getSpecificity(i);
+            if (getActualTotal(i) > 0) {
+                sum += perClass.applyAsDouble(i);
+                n++;
+            }
         }
-        return sum / classNames.size();
+        return n > 0 ? sum / n : 0.0;
     }
 
     /**
@@ -336,16 +335,12 @@ public class MultiClassConfusionMatrix {
     // === Additional metrics recommended by Metrics Reloaded ===
 
     /**
-     * Calculates Balanced Accuracy (average of per-class recalls).
-     * This is equivalent to Macro Recall but named explicitly as recommended
-     * by Metrics Reloaded for prevalence-independent evaluation.
-     * <p>
-     * Balanced Accuracy is robust to class imbalance, unlike Overall Accuracy.
+     * Balanced accuracy: the mean recall over classes that have ground truth.
      *
-     * @return balanced accuracy (average of per-class sensitivities/recalls)
+     * @return balanced accuracy, or 0 if no class has ground truth
      */
     public double getBalancedAccuracy() {
-        return getMacroRecall(); // Balanced Accuracy = average of per-class recalls
+        return getMacroRecall();
     }
 
     /**
@@ -397,8 +392,8 @@ public class MultiClassConfusionMatrix {
      * <p>
      * Interpretation:
      * <ul>
-     *   <li>< 0: Less than chance agreement</li>
-     *   <li>0.01-0.20: Slight agreement</li>
+     *   <li>&lt; 0: Less than chance agreement</li>
+     *   <li>0.00-0.20: Slight agreement</li>
      *   <li>0.21-0.40: Fair agreement</li>
      *   <li>0.41-0.60: Moderate agreement</li>
      *   <li>0.61-0.80: Substantial agreement</li>
@@ -429,7 +424,7 @@ public class MultiClassConfusionMatrix {
 
     /**
      * Calculates the Matthews Correlation Coefficient (MCC) for multi-class classification.
-     * MCC is considered one of the most robust single metrics for classification.
+     * MCC uses every cell of the N x N matrix and stays informative when class sizes differ.
      * <p>
      * Uses the multi-class generalization:
      * MCC = (c * s - sum(pk * tk)) / sqrt((s^2 - sum(pk^2)) * (s^2 - sum(tk^2)))
@@ -441,12 +436,8 @@ public class MultiClassConfusionMatrix {
      *   <li>tk = samples truly in class k</li>
      * </ul>
      * <p>
-     * MCC ranges from -1 to +1:
-     * <ul>
-     *   <li>+1: Perfect prediction</li>
-     *   <li>0: No better than random</li>
-     *   <li>-1: Total disagreement</li>
-     * </ul>
+     * +1 = perfect; 0 = no better than chance; negative = worse than chance
+     * (the minimum is -1 only for two classes).
      *
      * @return Matthews Correlation Coefficient
      */
@@ -487,7 +478,7 @@ public class MultiClassConfusionMatrix {
 
     /**
      * Gets the imbalance ratio (largest class / smallest class).
-     * A ratio > 2 suggests significant class imbalance.
+     * This extension flags a ratio above 2.
      *
      * @return ratio of largest to smallest class, or 1.0 if single class
      */
@@ -550,7 +541,7 @@ public class MultiClassConfusionMatrix {
 
     /**
      * Checks if any class has fewer than the specified minimum samples.
-     * A common threshold is 30 samples for reliable metrics.
+     * The dialogs use 30 as the small-sample threshold.
      *
      * @param minSamples minimum acceptable sample count
      * @return true if any class has fewer than minSamples

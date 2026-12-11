@@ -77,7 +77,8 @@ public final class ProbabilityTabBuilder {
         classifierRow.getChildren().addAll(classifierLabel, classifierPathField, browseButton, extractButton);
 
         // --- Status label ---
-        Label statusLabel = new Label("Ready - select a classifier file to begin.");
+        Label statusLabel = new Label("Ready - select a classifier file to begin. "
+                + "Uses cell objects and full class names; the Split and All Detections options do not apply here.");
         statusLabel.setStyle("-fx-text-fill: #666;");
 
         // --- Results area (initially empty) ---
@@ -283,13 +284,13 @@ public final class ProbabilityTabBuilder {
         overallGrid.setPadding(new Insets(5, 0, 10, 10));
 
         addMetricToGrid(overallGrid, 0, "Log-Loss:", String.format("%.4f", metrics.logLoss()),
-                "Cross-entropy loss. Lower is better.\nMeasures how well predicted probabilities match true labels.\n0 = perfect confidence on correct class.");
+                "Cross-entropy loss. Lower is better.\nPenalizes confident wrong predictions.\n0 = perfect confidence on correct class.");
         addMetricToGrid(overallGrid, 1, "Brier Score:", String.format("%.4f", metrics.brierScore()),
                 "Mean squared error of probability estimates. Lower is better.\nRange [0, 2]. 0 = perfect predictions.");
         addMetricToGrid(overallGrid, 2, "Macro AUC-ROC:", formatMetric(metrics.macroAucRoc()),
-                "Average area under the ROC curve across all classes (one-vs-rest).\nHigher is better. Range [0, 1]. 0.5 = random, 1.0 = perfect.\nMeasures ability to discriminate between classes.");
+                "Average area under the ROC curve across all classes (one-vs-rest).\nHigher is better. Range [0, 1]. 0.5 = random, 1.0 = perfect.\nMeasures ability to discriminate between classes.\nN/A if any class has no positive or no negative objects.");
         addMetricToGrid(overallGrid, 3, "Macro PR-AUC:", formatMetric(metrics.macroPrAuc()),
-                "Average area under the Precision-Recall curve across all classes.\nHigher is better. More informative than AUC-ROC for imbalanced classes.");
+                "Mean over classes of average precision\n(area under the precision-recall curve).\nHigher is better. More informative than AUC-ROC for imbalanced classes.\nN/A if any class has no positive or no negative objects.");
 
         resultsArea.getChildren().add(overallGrid);
         resultsArea.getChildren().add(new Separator());
