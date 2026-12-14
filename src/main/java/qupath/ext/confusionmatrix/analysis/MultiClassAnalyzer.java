@@ -24,8 +24,8 @@ import java.util.*;
  * point annotations count whatever their lock state.
  * <p>
  * Supports any number of classes that exist in both cells and ground truth annotations.
- * Can handle both full composite class names (e.g., "Macrophage: FoxP3") and
- * split mode where multi-part classifications are analyzed separately.
+ * Classes are compared by their full names (e.g., "Macrophage: FoxP3"); marker-by-marker
+ * scoring of composite classes is in {@link MarkerAnalyzer}.
  *
  * @author Michael Nelson
  * @author Kristin Gallik
@@ -35,39 +35,16 @@ public class MultiClassAnalyzer {
     private static final Logger logger = LoggerFactory.getLogger(MultiClassAnalyzer.class);
 
     private final List<String> selectedClasses;
-    private final boolean splitClassifications;
     private final boolean useAllDetections;
 
     /**
-     * Creates a new analyzer with the specified classes to analyze.
-     * Uses full composite class names by default.
+     * Creates an analyzer for the given classes, using full class names.
      *
      * @param selectedClasses ordered list of class names to include in the matrix
+     * @param useAllDetections if true, all detection objects are analyzed, not just cells
      */
-    public MultiClassAnalyzer(List<String> selectedClasses) {
-        this(selectedClasses, false, false);
-    }
-
-    /**
-     * Creates a new analyzer with the specified classes to analyze.
-     *
-     * @param selectedClasses ordered list of class names to include in the matrix
-     * @param splitClassifications if true, multi-part classifications are split into components
-     */
-    public MultiClassAnalyzer(List<String> selectedClasses, boolean splitClassifications) {
-        this(selectedClasses, splitClassifications, false);
-    }
-
-    /**
-     * Creates a new analyzer with the specified classes to analyze.
-     *
-     * @param selectedClasses ordered list of class names to include in the matrix
-     * @param splitClassifications if true, multi-part classifications are split into components
-     * @param useAllDetections if true, all detection objects will be analyzed, not just cell objects
-     */
-    public MultiClassAnalyzer(List<String> selectedClasses, boolean splitClassifications, boolean useAllDetections) {
+    public MultiClassAnalyzer(List<String> selectedClasses, boolean useAllDetections) {
         this.selectedClasses = List.copyOf(selectedClasses);
-        this.splitClassifications = splitClassifications;
         this.useAllDetections = useAllDetections;
     }
 
@@ -83,14 +60,12 @@ public class MultiClassAnalyzer {
      *
      * @param imageData           the image data containing cells and annotations
      * @param selectedClasses     ordered list of class names to include
-     * @param splitClassifications if true, multi-part classifications are split into components
      * @param useAllDetections    if true, all detection objects are considered; otherwise only cells
      * @return map from PathObject to its ground truth class name, empty if no matches found
      */
     public static Map<PathObject, String> buildGroundTruthMap(
             ImageData<BufferedImage> imageData,
             List<String> selectedClasses,
-            boolean splitClassifications,
             boolean useAllDetections) {
 
         Map<PathObject, String> groundTruthMap = new LinkedHashMap<>();
@@ -124,8 +99,8 @@ public class MultiClassAnalyzer {
             ROI roi = annotation.getROI();
             PathClass pathClass = annotation.getPathClass();
 
-            // Get class name(s) based on split mode
-            Set<String> classNames = ClassDiscovery.getAllClassNames(pathClass, splitClassifications);
+            // Get the class name
+            Set<String> classNames = ClassDiscovery.getAllClassNames(pathClass, false);
 
             // Find which of our selected classes match
             String gtClassName = null;
@@ -170,8 +145,8 @@ public class MultiClassAnalyzer {
             ROI roi = annotation.getROI();
             PathClass pathClass = annotation.getPathClass();
 
-            // Get class name(s) based on split mode
-            Set<String> classNames = ClassDiscovery.getAllClassNames(pathClass, splitClassifications);
+            // Get the class name
+            Set<String> classNames = ClassDiscovery.getAllClassNames(pathClass, false);
 
             // Find which of our selected classes match
             String gtClassName = null;
@@ -228,11 +203,11 @@ public class MultiClassAnalyzer {
         }
 
         String objectType = useAllDetections ? "detections" : "cells";
-        logger.info("Analyzing {} {} for {} classes (split={})", cells.size(), objectType, selectedClasses.size(), splitClassifications);
+        logger.info("Analyzing {} {} for {} classes", cells.size(), objectType, selectedClasses.size());
 
         // Build ground truth using the shared static method
         Map<PathObject, String> groundTruthMap = buildGroundTruthMap(
-                imageData, selectedClasses, splitClassifications, useAllDetections);
+                imageData, selectedClasses, useAllDetections);
 
         if (groundTruthMap.isEmpty()) {
             // Check if the issue is no ground truth annotations at all
@@ -282,7 +257,7 @@ public class MultiClassAnalyzer {
             if (groundTruth[cellIdx] != -1) {
                 PathObject cell = cells.get(cellIdx);
                 PathClass predClass = cell.getPathClass();
-                Set<String> predClassNames = ClassDiscovery.getAllClassNames(predClass, splitClassifications);
+                Set<String> predClassNames = ClassDiscovery.getAllClassNames(predClass, false);
 
                 for (String className : predClassNames) {
                     if (!classIndex.containsKey(className)) {
@@ -337,9 +312,9 @@ public class MultiClassAnalyzer {
                 continue;
             }
 
-            // Get predicted class name(s) based on split mode
+            // Get the predicted class name
             PathClass predClass = cell.getPathClass();
-            Set<String> predClassNames = ClassDiscovery.getAllClassNames(predClass, splitClassifications);
+            Set<String> predClassNames = ClassDiscovery.getAllClassNames(predClass, false);
 
             // Find which of our effective classes match
             Integer predClassIdx = null;

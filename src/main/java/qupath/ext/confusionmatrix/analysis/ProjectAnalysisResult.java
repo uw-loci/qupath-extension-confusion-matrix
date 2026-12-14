@@ -158,6 +158,31 @@ public class ProjectAnalysisResult {
     }
 
     /**
+     * Returns each image's counts on the pooled class list, for images with labeled data,
+     * in image order. Rows are ground truth, columns prediction.
+     *
+     * @return one count matrix per image with labeled data
+     */
+    public List<int[][]> getPerImageCounts() {
+        int n = allClasses.size();
+        List<int[][]> out = new ArrayList<>();
+        for (int img = 0; img < imageResults.size(); img++) {
+            MultiClassConfusionMatrix m = imageResults.get(img).getMatrix();
+            if (m == null || !m.hasLabeledData()) {
+                continue;
+            }
+            int[][] counts = new int[n][n];
+            for (int i = 0; i < n; i++) {
+                for (int j = 0; j < n; j++) {
+                    counts[i][j] = cellBreakdown.get(i).get(j).getOrDefault(img, 0);
+                }
+            }
+            out.add(counts);
+        }
+        return out;
+    }
+
+    /**
      * Returns the aggregated confusion matrix.
      * @return the aggregated matrix
      */

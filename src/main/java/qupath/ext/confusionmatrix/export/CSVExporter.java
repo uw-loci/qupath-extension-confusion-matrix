@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 
 /**
@@ -150,8 +151,9 @@ public class CSVExporter {
             if (bootstrap != null) {
                 writer.write("## BOOTSTRAP CONFIDENCE INTERVALS");
                 writer.newLine();
-                writer.write(String.format(Locale.ROOT, "# %d iterations, %.0f%% confidence level",
-                        bootstrap.getNumIterations(), bootstrap.getConfidenceLevel() * 100));
+                writer.write(String.format(Locale.ROOT, "# %d iterations, %.0f%% confidence level, resampled %d %s",
+                        bootstrap.getNumIterations(), bootstrap.getConfidenceLevel() * 100,
+                        bootstrap.getResampledUnits(), bootstrap.getResamplingUnit()));
                 writer.newLine();
                 writer.write("Metric,Value,Bootstrap Median,Lower CI,Upper CI,Std Error");
                 writer.newLine();
@@ -193,6 +195,61 @@ public class CSVExporter {
             logger.error("Error exporting to CSV: {}", e.getMessage(), e);
             return false;
         }
+    }
+
+    /**
+     * Exports marker-mode results: one row per marker with its 2 x 2 counts and metrics.
+     * Each matrix has the classes "marker+" (index 0) and "marker-" (index 1). A metric whose
+     * denominator is zero is written as NaN.
+     *
+     * @param markers one 2 x 2 matrix per marker
+     * @param outputFile the file to write
+     * @param name image or project name
+     * @return true if the file was written
+     */
+    public static boolean exportMarkersToCSV(Map<String, MultiClassConfusionMatrix> markers,
+                                             File outputFile, String name) {
+        if (markers == null || markers.isEmpty() || outputFile == null) {
+            logger.warn("Cannot export: no marker results or no output file");
+            return false;
+        }
+        try (BufferedWriter writer = new BufferedWriter(new FileWriter(outputFile))) {
+            writer.write("# Confusion Matrix Export - markers");
+            writer.newLine();
+            writer.write("# Image: " + (name != null ? name : "Unknown"));
+            writer.newLine();
+            writer.write("# Date: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()));
+            writer.newLine();
+            writer.write("# Each marker is scored positive or negative on every labeled cell;"
+                    + " a marker missing from a class counts as negative.");
+            writer.newLine();
+            writer.newLine();
+            writer.write("## MARKER SUMMARY");
+            writer.newLine();
+            writer.write("Marker,TP,FN,FP,TN,Sensitivity,Specificity,Precision,F1,Accuracy");
+            writer.newLine();
+            for (var entry : markers.entrySet()) {
+                MultiClassConfusionMatrix m = entry.getValue();
+                int tp = m.getCount(0, 0);
+                int fn = m.getCount(0, 1);
+                int fp = m.getCount(1, 0);
+                int tn = m.getCount(1, 1);
+                writer.write(String.format(Locale.ROOT, "%s,%d,%d,%d,%d,%s,%s,%s,%s,%s",
+                        escapeCSV(entry.getKey()), tp, fn, fp, tn,
+                        ratio(tp, tp + fn), ratio(tn, tn + fp), ratio(tp, tp + fp),
+                        ratio(2 * tp, 2 * tp + fp + fn), ratio(tp + tn, tp + tn + fp + fn)));
+                writer.newLine();
+            }
+            logger.info("Exported marker results to {}", outputFile.getAbsolutePath());
+            return true;
+        } catch (IOException e) {
+            logger.error("Error exporting marker results to CSV: {}", e.getMessage(), e);
+            return false;
+        }
+    }
+
+    private static String ratio(int numerator, int denominator) {
+        return denominator > 0 ? String.format(Locale.ROOT, "%.4f", (double) numerator / denominator) : "NaN";
     }
 
     /**

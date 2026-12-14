@@ -21,6 +21,7 @@ public class ImageAnalysisResult {
     private final MultiClassConfusionMatrix matrix;
     private final Map<String, Double> metrics;
     private final Set<String> outlierMetrics;
+    private final Map<String, String> outlierReasons = new LinkedHashMap<>();
     private double maxZScore;
 
     /**
@@ -109,11 +110,21 @@ public class ImageAnalysisResult {
      * Marks a metric as an outlier.
      *
      * @param metricName the metric that is an outlier
-     * @param zScore severity: |z| for the z-score methods, IQR units below Q1 for the IQR method
+     * @param severity distance below the rule's center, used to color-code the row
+     * @param reason one sentence telling the user why the image was flagged
      */
-    public void markOutlier(String metricName, double zScore) {
-        outlierMetrics.add(metricName.toLowerCase(Locale.ROOT));
-        maxZScore = Math.max(maxZScore, Math.abs(zScore));
+    public void markOutlier(String metricName, double severity, String reason) {
+        String key = metricName.toLowerCase(Locale.ROOT);
+        outlierMetrics.add(key);
+        outlierReasons.put(key, reason);
+        maxZScore = Math.max(maxZScore, Math.abs(severity));
+    }
+
+    /**
+     * @return why each flagged metric was flagged, keyed by metric
+     */
+    public Map<String, String> getOutlierReasons() {
+        return Collections.unmodifiableMap(outlierReasons);
     }
 
     /**
@@ -121,6 +132,7 @@ public class ImageAnalysisResult {
      */
     public void clearOutlierFlags() {
         outlierMetrics.clear();
+        outlierReasons.clear();
         maxZScore = 0.0;
     }
 

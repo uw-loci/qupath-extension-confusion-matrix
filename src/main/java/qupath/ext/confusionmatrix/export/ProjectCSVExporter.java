@@ -177,8 +177,9 @@ public class ProjectCSVExporter {
             if (bootstrap != null) {
                 writer.write("## BOOTSTRAP CONFIDENCE INTERVALS");
                 writer.newLine();
-                writer.write(String.format(Locale.ROOT, "# %d iterations, %.0f%% confidence level",
-                        bootstrap.getNumIterations(), bootstrap.getConfidenceLevel() * 100));
+                writer.write(String.format(Locale.ROOT, "# %d iterations, %.0f%% confidence level, resampled %d %s",
+                        bootstrap.getNumIterations(), bootstrap.getConfidenceLevel() * 100,
+                        bootstrap.getResampledUnits(), bootstrap.getResamplingUnit()));
                 writer.newLine();
                 writer.write("Metric,Value,Bootstrap Median,Lower CI,Upper CI,Std Error");
                 writer.newLine();

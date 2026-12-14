@@ -9,7 +9,7 @@ plugins {
 qupathExtension {
     name = "qupath-extension-confusion-matrix"
     group = "io.github.michaelsnelson"
-    version = "0.2.3"
+    version = "0.3.0"
     description = "Interactive confusion matrix analysis for classifier validation in QuPath."
     automaticModule = "io.github.michaelsnelson.extension.confusionmatrix"
 }

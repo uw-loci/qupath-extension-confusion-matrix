@@ -16,6 +16,8 @@ public class BootstrapResult {
     private final Map<String, double[]> distributions;
     private final int numIterations;
     private final double confidenceLevel;
+    private final String resamplingUnit;
+    private final int resampledUnits;
 
     /**
      * Creates a bootstrap result from sorted distributions.
@@ -23,8 +25,11 @@ public class BootstrapResult {
      * @param distributions map of metric name to sorted array of bootstrap values
      * @param numIterations number of bootstrap iterations performed
      * @param confidenceLevel confidence level (e.g., 0.95 for 95% CI)
+     * @param resamplingUnit what was drawn with replacement: "cells" or "images"
+     * @param resampledUnits how many cells or images each resample drew
      */
-    public BootstrapResult(Map<String, double[]> distributions, int numIterations, double confidenceLevel) {
+    public BootstrapResult(Map<String, double[]> distributions, int numIterations, double confidenceLevel,
+                           String resamplingUnit, int resampledUnits) {
         // Deep copy to ensure immutability
         this.distributions = new LinkedHashMap<>();
         for (Map.Entry<String, double[]> entry : distributions.entrySet()) {
@@ -32,6 +37,22 @@ public class BootstrapResult {
         }
         this.numIterations = numIterations;
         this.confidenceLevel = confidenceLevel;
+        this.resamplingUnit = resamplingUnit;
+        this.resampledUnits = resampledUnits;
+    }
+
+    /**
+     * @return what was drawn with replacement: "cells" or "images"
+     */
+    public String getResamplingUnit() {
+        return resamplingUnit;
+    }
+
+    /**
+     * @return how many cells or images each resample drew
+     */
+    public int getResampledUnits() {
+        return resampledUnits;
     }
 
     /**

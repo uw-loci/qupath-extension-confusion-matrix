@@ -93,10 +93,12 @@ public class OutlierDetector {
      * @param results the image analysis results to check
      * @param metrics the metrics to check for outliers
      * @param method the detection method to use
+     * @param minGap smallest distance below the mean of the images that can be flagged
      */
     public static void detectOutliers(List<ImageAnalysisResult> results,
                                       Set<String> metrics,
-                                      Method method) {
+                                      Method method,
+                                      double minGap) {
         if (results == null || results.isEmpty() || metrics == null || metrics.isEmpty()) {
             return;
         }
@@ -120,9 +122,9 @@ public class OutlierDetector {
         // Detect outliers for each selected metric
         for (String metric : metrics) {
             if (method.name().startsWith("ZSCORE")) {
-                detectZScoreOutliers(validResults, metric, method.getThreshold());
+                detectZScoreOutliers(validResults, metric, method.getThreshold(), minGap);
             } else if (method == Method.IQR) {
-                detectIQROutliers(validResults, metric, method.getThreshold());
+                detectIQROutliers(validResults, metric, method.getThreshold(), minGap);
             }
         }
 
@@ -139,7 +141,8 @@ public class OutlierDetector {
      */
     private static void detectZScoreOutliers(List<ImageAnalysisResult> results,
                                              String metric,
-                                             double threshold) {
+                                             double threshold,
+                                             double minGap) {
         // Calculate mean and standard deviation
         double[] values = results.stream()
                 .mapToDouble(r -> r.getMetric(metric))
@@ -159,8 +162,10 @@ public class OutlierDetector {
             double zScore = (value - mean) / std;
 
             // Only flag if BELOW the mean (low performance is bad)
-            if (zScore < -threshold) {
-                result.markOutlier(metric, zScore);
+            if (zScore < -threshold && mean - value >= minGap) {
+                result.markOutlier(metric, zScore, reason(metric, value, values, mean,
+                        String.format(Locale.ROOT, "more than %s SD below the mean", formatThreshold(threshold)),
+                        minGap));
                 logger.debug("Outlier detected: {} {} = {} (z-score: {})",
                         result.getImageName(), metric,
                         String.format(Locale.ROOT, "%.4f", value),
@@ -175,7 +180,8 @@ public class OutlierDetector {
      */
     private static void detectIQROutliers(List<ImageAnalysisResult> results,
                                           String metric,
-                                          double multiplier) {
+                                          double multiplier,
+                                          double minGap) {
         // Get sorted values
         double[] values = results.stream()
                 .mapToDouble(r -> r.getMetric(metric))
@@ -195,21 +201,49 @@ public class OutlierDetector {
         }
 
         double lowerBound = q1 - multiplier * iqr;
+        double mean = calculateMean(values);
 
         // Flag low outliers
         for (ImageAnalysisResult result : results) {
             double value = result.getMetric(metric);
 
-            if (value < lowerBound) {
+            if (value < lowerBound && mean - value >= minGap) {
                 // Severity = distance below Q1 in IQR units (not a z-score; the color scale treats it as one)
                 double zEquivalent = (q1 - value) / iqr;
-                result.markOutlier(metric, zEquivalent);
+                result.markOutlier(metric, zEquivalent, reason(metric, value, values, mean,
+                        String.format(Locale.ROOT, "below Q1 - %s x IQR (%.3f)", formatThreshold(multiplier), lowerBound),
+                        minGap));
                 logger.debug("Outlier detected: {} {} = {} (below IQR lower bound {})",
                         result.getImageName(), metric,
                         String.format(Locale.ROOT, "%.4f", value),
                         String.format(Locale.ROOT, "%.4f", lowerBound));
             }
         }
+    }
+
+    /**
+     * Explains one flag: the value, its distance below the mean, the range of the images and the rule.
+     *
+     * @param metric metric key
+     * @param value this image's value
+     * @param values all images' values
+     * @param mean mean of all images' values
+     * @param rule the statistical rule that the value failed
+     * @param minGap the minimum gap that applied
+     * @return one sentence for the user
+     */
+    private static String reason(String metric, double value, double[] values, double mean, String rule, double minGap) {
+        double min = Arrays.stream(values).min().orElse(value);
+        double max = Arrays.stream(values).max().orElse(value);
+        return String.format(Locale.ROOT,
+                "%s %.3f is %.3f below the mean of the images (%.3f; range %.3f-%.3f). "
+                        + "Flagged because it is %s and at least %s below it.",
+                METRIC_DISPLAY_NAMES.getOrDefault(metric, metric), value, mean - value, mean, min, max, rule,
+                java.math.BigDecimal.valueOf(minGap).stripTrailingZeros().toPlainString());
+    }
+
+    private static String formatThreshold(double t) {
+        return t == Math.rint(t) ? String.format(Locale.ROOT, "%.0f", t) : String.format(Locale.ROOT, "%.1f", t);
     }
 
     /**

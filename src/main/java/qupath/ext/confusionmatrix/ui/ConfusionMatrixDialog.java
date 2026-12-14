@@ -21,6 +21,7 @@ import javafx.stage.Screen;
 import javafx.stage.Stage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import qupath.ext.confusionmatrix.analysis.MarkerAnalyzer;
 import qupath.ext.confusionmatrix.analysis.MultiClassAnalyzer;
 import qupath.ext.confusionmatrix.core.BootstrapAnalyzer;
 import qupath.ext.confusionmatrix.core.BootstrapResult;
@@ -74,6 +75,12 @@ public class ConfusionMatrixDialog {
     private ImageData<BufferedImage> imageData;
     private ClassDiscovery classDiscovery;
     private MultiClassConfusionMatrix currentMatrix;
+    // Marker mode (Split classes ticked): one 2 x 2 matrix per marker; currentMatrix is the selected one
+    private Map<String, MultiClassConfusionMatrix> markerMatrices = new LinkedHashMap<>();
+    private ComboBox<String> markerCombo;
+    private HBox markerRow;
+    // Marker summary table, shown under the matrix in marker mode
+    private final VBox markerSummaryBox = new VBox();
     private List<String> selectedClasses = new ArrayList<>();
     private int[] hoveredCell = null; // [row, col] or null
 
@@ -141,8 +148,20 @@ public class ConfusionMatrixDialog {
         // Center: scrollable matrix canvas
         matrixCanvas = new Canvas(MIN_CANVAS_SIZE, MIN_CANVAS_SIZE);
         setupCanvasInteraction();
-        ScrollPane canvasScroll = new ScrollPane(matrixCanvas);
+        markerSummaryBox.setPadding(new Insets(10));
+        ScrollPane canvasScroll = new ScrollPane(new VBox(matrixCanvas, markerSummaryBox));
         canvasScroll.setPannable(true);
+
+        markerCombo = new ComboBox<>();
+        markerCombo.setTooltip(new Tooltip("Marker whose positive/negative matrix is shown"));
+        markerCombo.setOnAction(e -> showSelectedMarker());
+        markerRow = new HBox(8, new Label("Marker:"), markerCombo);
+        markerRow.setAlignment(Pos.CENTER_LEFT);
+        markerRow.setPadding(new Insets(0, 0, 6, 0));
+        markerRow.setVisible(false);
+        markerRow.setManaged(false);
+        VBox.setVgrow(canvasScroll, Priority.ALWAYS);
+        VBox canvasBox = new VBox(markerRow, canvasScroll);
 
         // Right panel: metrics
         metricsBox = new VBox(10);
@@ -153,14 +172,14 @@ public class ConfusionMatrixDialog {
         metricsScroll.setMinWidth(280);
 
         // Combine center and right with draggable divider
-        SplitPane centerRight = new SplitPane(canvasScroll, metricsScroll);
+        SplitPane centerRight = new SplitPane(canvasBox, metricsScroll);
         centerRight.setDividerPositions(0.65);
 
         classificationContent.setLeft(leftScroll);
         classificationContent.setCenter(centerRight);
 
         // Bottom: status and buttons
-        HBox bottomBox = createBottomBar(stage);
+        VBox bottomBox = createBottomBar(stage);
         classificationContent.setBottom(bottomBox);
 
         // Initialize with all matching classes selected
@@ -223,6 +242,7 @@ public class ConfusionMatrixDialog {
         if (classDiscovery != null && classDiscovery.hasMatchingClasses()) {
             for (String className : classDiscovery.getMatchingClassList()) {
                 CheckBox cb = new CheckBox(className);
+                cb.setMnemonicParsing(false); // names may contain underscores
                 cb.setSelected(true);
                 cb.setOnAction(e -> {
                     updateSelectedClasses();
@@ -260,7 +280,7 @@ public class ConfusionMatrixDialog {
     /**
      * Creates the bottom button bar.
      */
-    private HBox createBottomBar(Stage stage) {
+    private VBox createBottomBar(Stage stage) {
         HBox box = new HBox(10);
         box.setAlignment(Pos.CENTER_LEFT);
         box.setPadding(new Insets(10, 0, 0, 0));
@@ -276,10 +296,11 @@ public class ConfusionMatrixDialog {
         splitClassesCheckBox = new CheckBox("Split classes");
         splitClassesCheckBox.setSelected(false);
         splitClassesCheckBox.setTooltip(new Tooltip(
-                "Split multi-part classifications?\n" +
-                "If checked, each component of composite classifications\n" +
-                "like \"Macrophage: FoxP3\" will be treated separately.\n" +
-                "If unchecked, the full classification name is used."));
+                "Score markers separately?\n" +
+                "If checked, each part of a composite class (such as FoxP3 in\n" +
+                "\"Macrophage: FoxP3\") is scored as its own positive/negative call\n" +
+                "on every labeled cell; a part missing from a class counts as negative.\n" +
+                "If unchecked, the full class name is used."));
         splitClassesCheckBox.setOnAction(e -> {
             // Re-discover classes with new split setting and refresh
             // Reset selected classes since names will change
@@ -365,9 +386,11 @@ public class ConfusionMatrixDialog {
         Button closeButton = new Button("Close");
         closeButton.setOnAction(e -> stage.close());
 
-        box.getChildren().addAll(statusLabel, spacer, splitClassesCheckBox, allDetectionsCheckBox,
+        box.getChildren().addAll(spacer, splitClassesCheckBox, allDetectionsCheckBox,
                 verboseLoggingCheckBox, bootstrapCheckBox, refreshButton, exportButton, helpLink, closeButton);
-        return box;
+        VBox bar = new VBox(4, statusLabel, box);
+        bar.setPadding(new Insets(10, 0, 0, 0));
+        return bar;
     }
 
     /**
@@ -440,6 +463,7 @@ public class ConfusionMatrixDialog {
         if (classDiscovery != null && classDiscovery.hasMatchingClasses()) {
             for (String className : classDiscovery.getMatchingClassList()) {
                 CheckBox cb = new CheckBox(className);
+                cb.setMnemonicParsing(false); // names may contain underscores
                 cb.setSelected(selectedClasses.contains(className));
                 cb.setOnAction(e -> {
                     updateSelectedClasses();
@@ -621,10 +645,22 @@ public class ConfusionMatrixDialog {
         analysisStartTime = System.currentTimeMillis();
         statusLabel.setText("Analyzing...");
 
-        boolean splitClasses = splitClassesCheckBox != null && splitClassesCheckBox.isSelected();
         boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
-        MultiClassAnalyzer analyzer = new MultiClassAnalyzer(selectedClasses, splitClasses, useAllDetections);
-        currentMatrix = analyzer.analyze(imageData);
+        if (isMarkerMode()) {
+            List<String> markers = new ArrayList<>(selectedClasses);
+            markers.remove(ClassDiscovery.NONE_CLASS);
+            markerMatrices = MarkerAnalyzer.analyze(imageData, markers, useAllDetections);
+            String previous = markerCombo.getValue();
+            markerCombo.getItems().setAll(markerMatrices.keySet());
+            markerCombo.setValue(markerMatrices.containsKey(previous) ? previous
+                    : markerMatrices.keySet().stream().findFirst().orElse(null));
+            currentMatrix = markerCombo.getValue() == null ? null : markerMatrices.get(markerCombo.getValue());
+        } else {
+            markerMatrices = new LinkedHashMap<>();
+            currentMatrix = new MultiClassAnalyzer(selectedClasses, useAllDetections).analyze(imageData);
+        }
+        markerRow.setVisible(isMarkerMode());
+        markerRow.setManaged(isMarkerMode());
 
         // Calculate duration
         lastAnalysisDuration = System.currentTimeMillis() - analysisStartTime;
@@ -637,8 +673,11 @@ public class ConfusionMatrixDialog {
             statusLabel.setText("No labeled data found for selected classes");
         } else {
             drawMatrix();
-            statusLabel.setText(String.format("Analysis complete: %d classes, %d labeled cells (%d ms)",
-                    selectedClasses.size(), currentMatrix.getTotalLabeled(), lastAnalysisDuration));
+            statusLabel.setText(isMarkerMode()
+                    ? String.format("Analysis complete: %d markers, %d labeled cells (%d ms)",
+                            markerMatrices.size(), currentMatrix.getTotalLabeled(), lastAnalysisDuration)
+                    : String.format("Analysis complete: %d classes, %d labeled cells (%d ms)",
+                            selectedClasses.size(), currentMatrix.getTotalLabeled(), lastAnalysisDuration));
 
             // Console summary output when verbose mode enabled
             if (verboseLoggingCheckBox != null && verboseLoggingCheckBox.isSelected()) {
@@ -652,6 +691,30 @@ public class ConfusionMatrixDialog {
         }
 
         updateMetrics();
+    }
+
+    /**
+     * @return true when Split classes is ticked and each marker is scored separately
+     */
+    private boolean isMarkerMode() {
+        return splitClassesCheckBox != null && splitClassesCheckBox.isSelected();
+    }
+
+    /**
+     * Shows the matrix of the marker chosen in the Marker box.
+     */
+    private void showSelectedMarker() {
+        String marker = markerCombo.getValue();
+        if (marker == null || !markerMatrices.containsKey(marker)) {
+            return;
+        }
+        currentMatrix = markerMatrices.get(marker);
+        bootstrapResult = null;
+        drawMatrix();
+        updateMetrics();
+        if (bootstrapCheckBox != null && bootstrapCheckBox.isSelected()) {
+            runBootstrap();
+        }
     }
 
     /**
@@ -757,8 +820,9 @@ public class ConfusionMatrixDialog {
         // Bootstrap confidence intervals
         if (bootstrapResult != null) {
             sb.append("--- BOOTSTRAP CONFIDENCE INTERVALS ---\n");
-            sb.append(String.format("# %d iterations, %.0f%% CI\n",
-                    bootstrapResult.getNumIterations(), bootstrapResult.getConfidenceLevel() * 100));
+            sb.append(String.format(Locale.ROOT, "# %d iterations, %.0f%% CI, resampled %d %s\n",
+                    bootstrapResult.getNumIterations(), bootstrapResult.getConfidenceLevel() * 100,
+                    bootstrapResult.getResampledUnits(), bootstrapResult.getResamplingUnit()));
             sb.append(String.format("%-20s %10s %12s %10s\n", "Metric", "Median", "CI", "Std Error"));
             for (String metricKey : BootstrapAnalyzer.ALL_METRICS) {
                 if (bootstrapResult.hasMetric(metricKey)) {
@@ -1030,6 +1094,7 @@ public class ConfusionMatrixDialog {
      */
     private void updateMetrics() {
         metricsBox.getChildren().clear();
+        markerSummaryBox.getChildren().clear();
 
         if (currentMatrix == null || !currentMatrix.hasLabeledData()) {
             Label noData = new Label("No data to display");
@@ -1038,8 +1103,16 @@ public class ConfusionMatrixDialog {
             return;
         }
 
+        if (isMarkerMode() && !markerMatrices.isEmpty()) {
+            markerSummaryBox.getChildren().setAll(MarkerSummary.create(markerMatrices));
+        } else {
+            markerSummaryBox.getChildren().clear();
+        }
+
         // Overall metrics header
-        Label overallHeader = new Label("Overall Metrics");
+        Label overallHeader = new Label(isMarkerMode()
+                ? "Overall Metrics: " + markerCombo.getValue()
+                : "Overall Metrics");
         overallHeader.setFont(Font.font("Arial", FontWeight.BOLD, 14));
         metricsBox.getChildren().add(overallHeader);
 
@@ -1493,7 +1566,10 @@ public class ConfusionMatrixDialog {
 
         File file = fileChooser.showSaveDialog(parentStage);
         if (file != null) {
-            if (CSVExporter.exportToCSV(currentMatrix, file, imageName, bootstrapResult)) {
+            boolean exported = isMarkerMode()
+                    ? CSVExporter.exportMarkersToCSV(markerMatrices, file, imageName)
+                    : CSVExporter.exportToCSV(currentMatrix, file, imageName, bootstrapResult);
+            if (exported) {
                 statusLabel.setText("Exported to " + file.getName());
                 logger.info("Exported confusion matrix to {}", file.getAbsolutePath());
             } else {

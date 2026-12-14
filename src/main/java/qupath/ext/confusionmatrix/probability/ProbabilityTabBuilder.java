@@ -176,7 +176,7 @@ public final class ProbabilityTabBuilder {
                     }
 
                     Map<PathObject, String> groundTruth =
-                            MultiClassAnalyzer.buildGroundTruthMap(imageData, selectedClasses, false, false);
+                            MultiClassAnalyzer.buildGroundTruthMap(imageData, selectedClasses, false);
 
                     if (groundTruth.isEmpty()) {
                         Platform.runLater(() -> {

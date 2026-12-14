@@ -31,6 +31,7 @@ public class CMPreferences {
     private static final double DEFAULT_DIALOG_HEIGHT = 700.0;
     private static final int DEFAULT_BOOTSTRAP_ITERATIONS = 1000;
     private static final double DEFAULT_BOOTSTRAP_CONFIDENCE = 0.95;
+    private static final double DEFAULT_OUTLIER_MIN_GAP = 0.05;
 
     // Properties - initialized on first call to installPreferences()
     private static StringProperty positiveClassProperty;
@@ -41,6 +42,7 @@ public class CMPreferences {
     private static DoubleProperty dialogHeightProperty;
     private static IntegerProperty bootstrapIterationsProperty;
     private static DoubleProperty bootstrapConfidenceProperty;
+    private static DoubleProperty outlierMinGapProperty;
 
     private CMPreferences() {
         // Utility class - prevent instantiation
@@ -76,6 +78,9 @@ public class CMPreferences {
 
         bootstrapConfidenceProperty = PathPrefs.createPersistentPreference(
                 PREFIX + "bootstrapConfidence", DEFAULT_BOOTSTRAP_CONFIDENCE);
+
+        outlierMinGapProperty = PathPrefs.createPersistentPreference(
+                PREFIX + "outlierMinGap", DEFAULT_OUTLIER_MIN_GAP);
 
         logger.info("Confusion Matrix preferences installed");
     }
@@ -208,6 +213,21 @@ public class CMPreferences {
         if (bootstrapIterationsProperty != null) {
             bootstrapIterationsProperty.set(iterations);
         }
+    }
+
+    /**
+     * @return the property holding the smallest distance below the mean of the images that
+     *         can flag an image as an outlier
+     */
+    public static DoubleProperty outlierMinGapProperty() {
+        return outlierMinGapProperty;
+    }
+
+    /**
+     * @return the smallest distance below the mean of the images that can flag an outlier
+     */
+    public static double getOutlierMinGap() {
+        return outlierMinGapProperty != null ? outlierMinGapProperty.get() : DEFAULT_OUTLIER_MIN_GAP;
     }
 
     /** @return the saved bootstrap confidence level (0-1), or the default before installPreferences() */

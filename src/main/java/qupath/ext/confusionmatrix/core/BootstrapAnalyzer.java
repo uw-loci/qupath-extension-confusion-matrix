@@ -144,7 +144,52 @@ public class BootstrapAnalyzer {
         logger.info("Bootstrap complete: {} iterations, {}% CI, {} labeled cells",
                 numIterations, Math.round(confidenceLevel * 100), totalLabeled);
 
-        return new BootstrapResult(distributions, numIterations, confidenceLevel);
+        return new BootstrapResult(distributions, numIterations, confidenceLevel, "cells", totalLabeled);
+    }
+
+    /**
+     * Bootstrap over whole images (a cluster bootstrap): each resample draws as many images
+     * as given, with replacement, and sums their matrices. The interval then includes how
+     * much images differ from each other.
+     *
+     * @param classNames class names shared by every image's counts
+     * @param imageCounts one count matrix per image with labeled data, rows = ground truth
+     * @return bootstrap result, or null if no image is given
+     */
+    public BootstrapResult analyzeImages(List<String> classNames, List<int[][]> imageCounts) {
+        if (imageCounts == null || imageCounts.isEmpty()) {
+            logger.warn("Cannot bootstrap images: no image has labeled data");
+            return null;
+        }
+        int n = classNames.size();
+        int k = imageCounts.size();
+        Map<String, double[]> distributions = new LinkedHashMap<>();
+        for (String metric : ALL_METRICS) {
+            distributions.put(metric, new double[numIterations]);
+        }
+        for (int iter = 0; iter < numIterations; iter++) {
+            int[][] sum = new int[n][n];
+            int total = 0;
+            for (int draw = 0; draw < k; draw++) {
+                int[][] counts = imageCounts.get(rng.nextInt(k));
+                for (int i = 0; i < n; i++) {
+                    for (int j = 0; j < n; j++) {
+                        sum[i][j] += counts[i][j];
+                        total += counts[i][j];
+                    }
+                }
+            }
+            MultiClassConfusionMatrix resampled = MultiClassConfusionMatrix.fromCounts(classNames, sum, 0, total);
+            for (String metric : ALL_METRICS) {
+                distributions.get(metric)[iter] = metricValue(resampled, metric);
+            }
+        }
+        for (double[] dist : distributions.values()) {
+            Arrays.sort(dist);
+        }
+        logger.info("Image bootstrap complete: {} iterations, {}% CI, {} images",
+                numIterations, Math.round(confidenceLevel * 100), k);
+        return new BootstrapResult(distributions, numIterations, confidenceLevel, "images", k);
     }
 
     /**

@@ -26,6 +26,7 @@ import javafx.stage.Stage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.confusionmatrix.analysis.ImageAnalysisResult;
+import qupath.ext.confusionmatrix.analysis.MarkerAnalyzer;
 import qupath.ext.confusionmatrix.analysis.MultiClassAnalyzer;
 import qupath.ext.confusionmatrix.analysis.ProjectAnalysisResult;
 import qupath.ext.confusionmatrix.core.BootstrapAnalyzer;
@@ -34,6 +35,7 @@ import qupath.ext.confusionmatrix.core.ClassDiscovery;
 import qupath.ext.confusionmatrix.core.MultiClassConfusionMatrix;
 import qupath.ext.confusionmatrix.core.OutlierDetector;
 import qupath.ext.confusionmatrix.core.ProjectClassDiscovery;
+import qupath.ext.confusionmatrix.export.CSVExporter;
 import qupath.ext.confusionmatrix.export.ProjectCSVExporter;
 import qupath.ext.confusionmatrix.preferences.CMPreferences;
 import qupath.lib.gui.QuPathGUI;
@@ -84,6 +86,12 @@ public class ProjectConfusionMatrixDialog {
     private final Project<?> project;
     private ProjectClassDiscovery classDiscovery;
     private ProjectAnalysisResult projectResult;
+    // One pooled result per marker in marker mode (Split classes ticked); one entry keyed "" otherwise
+    private Map<String, ProjectAnalysisResult> markerResults = new LinkedHashMap<>();
+    private ComboBox<String> markerCombo;
+    private Label markerLabel;
+    // Marker summary table, shown under the matrix in marker mode
+    private final VBox markerSummaryBox = new VBox();
     private List<String> selectedClasses = new ArrayList<>();
     private Set<String> selectedOutlierMetrics = new HashSet<>();
     private OutlierDetector.Method outlierMethod = OutlierDetector.Method.ZSCORE_2;
@@ -103,6 +111,13 @@ public class ProjectConfusionMatrixDialog {
     private VBox classSelectionBox;
     private VBox metricsBox;
     private VBox perImageSummaryBox;
+    // Minimum gap for outlier flags: one control in the Outlier Detection panel and one
+    // next to the flags in the Per-Image Summary, both bound to the saved preference
+    private Spinner<Double> panelGapSpinner;
+    private Spinner<Double> summaryGapSpinner;
+    private final List<javafx.beans.property.ObjectProperty<Double>> gapBindings = new ArrayList<>();
+    // Re-runs detection after the saved gap has changed; held here so the weak listener lives with the window
+    private final javafx.beans.value.ChangeListener<Number> gapListener = (obs, oldValue, newValue) -> updateOutlierDetection();
     private Label statusLabel;
     private Stage breakdownStage;
     private Label breakdownHeader;
@@ -112,6 +127,9 @@ public class ProjectConfusionMatrixDialog {
     private CheckBox allDetectionsCheckBox;
     private CheckBox verboseLoggingCheckBox;
     private CheckBox bootstrapCheckBox;
+    private ComboBox<String> resampleCombo;
+    private static final String RESAMPLE_IMAGES = "Images";
+    private static final String RESAMPLE_CELLS = "Cells";
 
     // Bootstrap state
     private BootstrapResult bootstrapResult;
@@ -172,7 +190,8 @@ public class ProjectConfusionMatrixDialog {
         // Center: matrix canvas
         matrixCanvas = new Canvas(MIN_CANVAS_SIZE, MIN_CANVAS_SIZE);
         setupCanvasInteraction();
-        ScrollPane canvasScroll = new ScrollPane(matrixCanvas);
+        markerSummaryBox.setPadding(new Insets(10));
+        ScrollPane canvasScroll = new ScrollPane(new VBox(matrixCanvas, markerSummaryBox));
         canvasScroll.setPannable(true);
         canvasScroll.setMinWidth(MIN_CENTER_WIDTH);
 
@@ -266,6 +285,14 @@ public class ProjectConfusionMatrixDialog {
         viewModeCombo.setMaxWidth(Double.MAX_VALUE);
         viewModeCombo.setOnAction(e -> onViewModeChanged());
 
+        markerLabel = new Label("Marker");
+        markerLabel.setFont(Font.font("Arial", FontWeight.BOLD, 14));
+        markerCombo = new ComboBox<>();
+        markerCombo.setMaxWidth(Double.MAX_VALUE);
+        markerCombo.setTooltip(new Tooltip("Marker whose positive/negative results are shown"));
+        markerCombo.setOnAction(e -> showSelectedMarker());
+        setMarkerControlsVisible(false);
+
         // Image selection header
         Label imageHeader = new Label("Image Selection");
         imageHeader.setFont(Font.font("Arial", FontWeight.BOLD, 14));
@@ -295,6 +322,8 @@ public class ProjectConfusionMatrixDialog {
             updateOutlierDetection();
         });
 
+        Label gapLabel = new Label("Minimum gap below the mean:");
+        panelGapSpinner = createGapSpinner();
         Label metricsLabel = new Label("Flag outliers for:");
         VBox outlierMetricsBox = new VBox(3);
         for (String metric : OutlierDetector.AVAILABLE_METRICS) {
@@ -326,11 +355,11 @@ public class ProjectConfusionMatrixDialog {
         classSelectionBox = new VBox(3);
 
         panel.getChildren().addAll(
-                viewLabel, viewModeCombo,
+                viewLabel, viewModeCombo, markerLabel, markerCombo,
                 new Separator(),
                 imageHeader, imageButtons, imageSelectionBox,
                 new Separator(),
-                outlierHeader, outlierMethodCombo, metricsLabel, outlierMetricsBox,
+                outlierHeader, outlierMethodCombo, gapLabel, panelGapSpinner, metricsLabel, outlierMetricsBox,
                 new Separator(),
                 classHeader, classButtons, classSelectionBox
         );
@@ -376,7 +405,12 @@ public class ProjectConfusionMatrixDialog {
 
         splitClassesCheckBox = new CheckBox("Split classes");
         splitClassesCheckBox.setSelected(false);
-        splitClassesCheckBox.setTooltip(new Tooltip("Split composite classifications into components"));
+        splitClassesCheckBox.setTooltip(new Tooltip(
+                "Score markers separately?\n" +
+                "If checked, each part of a composite class (such as FoxP3 in\n" +
+                "\"Macrophage: FoxP3\") is scored as its own positive/negative call\n" +
+                "on every labeled cell; a part missing from a class counts as negative.\n" +
+                "If unchecked, the full class name is used."));
         splitClassesCheckBox.setOnAction(e -> runInitialDiscovery());
 
         allDetectionsCheckBox = new CheckBox("All Detections");
@@ -398,11 +432,8 @@ public class ProjectConfusionMatrixDialog {
         bootstrapCheckBox = new CheckBox("Bootstrap CIs");
         bootstrapCheckBox.setSelected(false);
         bootstrapCheckBox.setTooltip(new Tooltip(
-                "Bootstrap confidence intervals: labeled cells are resampled\n" +
-                "with replacement (default 1000 iterations, 95% interval).\n" +
-                "Cells are treated as independent, so when many cells come\n" +
-                "from one annotation or one image the interval is too narrow.\n" +
-                "Pooled project intervals do not include image-to-image variation."));
+                "Bootstrap confidence intervals (default 1000 iterations, 95% interval).\n" +
+                "Choose what is resampled with Resample: whole images (default) or cells."));
         bootstrapCheckBox.setOnAction(e -> {
             if (bootstrapCheckBox.isSelected()) {
                 runBootstrap();
@@ -411,6 +442,23 @@ public class ProjectConfusionMatrixDialog {
                 updateMetrics();
             }
         });
+
+        resampleCombo = new ComboBox<>();
+        resampleCombo.getItems().addAll(RESAMPLE_IMAGES, RESAMPLE_CELLS);
+        resampleCombo.setValue(RESAMPLE_IMAGES);
+        resampleCombo.setTooltip(new Tooltip(
+                "What the bootstrap draws with replacement for the pooled project result.\n" +
+                "Images: whole images are drawn and their matrices summed, so the interval\n" +
+                "includes how much images differ. Needs at least 3 images; rough below 10.\n" +
+                "Cells: labeled cells are drawn as if independent; the interval leaves out\n" +
+                "image-to-image variation and is too narrow when images differ.\n" +
+                "A single image's view always resamples cells."));
+        resampleCombo.setOnAction(e -> {
+            if (bootstrapCheckBox.isSelected()) {
+                runBootstrap();
+            }
+        });
+        Label resampleLabel = new Label("Resample:");
 
         Button refreshButton = new Button("Refresh");
         refreshButton.setOnAction(e -> runAnalysis());
@@ -431,10 +479,10 @@ public class ProjectConfusionMatrixDialog {
         Button closeButton = new Button("Close");
         closeButton.setOnAction(e -> stage.close());
 
-        controls.getChildren().addAll(statusLabel, spacer, splitClassesCheckBox, allDetectionsCheckBox,
-                verboseLoggingCheckBox, bootstrapCheckBox, refreshButton, exportButton, helpLink, closeButton);
+        controls.getChildren().addAll(spacer, splitClassesCheckBox, allDetectionsCheckBox,
+                verboseLoggingCheckBox, bootstrapCheckBox, resampleLabel, resampleCombo, refreshButton, exportButton, helpLink, closeButton);
 
-        box.getChildren().addAll(progressBar, controls);
+        box.getChildren().addAll(progressBar, statusLabel, controls);
         return box;
     }
 
@@ -447,6 +495,7 @@ public class ProjectConfusionMatrixDialog {
 
         for (ProjectImageEntry<?> entry : project.getImageList()) {
             CheckBox cb = new CheckBox(truncateName(entry.getImageName(), 30));
+            cb.setMnemonicParsing(false); // names may contain underscores
             cb.setSelected(true);
             cb.setTooltip(new Tooltip(entry.getImageName()));
             cb.setOnAction(e -> updateViewModeOptions());
@@ -471,8 +520,9 @@ public class ProjectConfusionMatrixDialog {
                 int green = (int) (200 * (1 - severity));
                 cb.setStyle(String.format(Locale.ROOT, "-fx-text-fill: rgb(%d, %d, 0); -fx-font-weight: bold;", red, green));
 
-                String outlierInfo = "OUTLIER: " + String.join(", ", imgResult.getOutlierMetrics());
-                cb.setTooltip(new Tooltip(imgResult.getImageName() + "\n" + outlierInfo));
+                String outlierInfo = String.join("\n", imgResult.getOutlierReasons().values());
+                cb.setTooltip(new Tooltip(imgResult.getImageName() + "\n" + outlierInfo
+                        + "\nChange the minimum gap under Outlier Detection."));
             } else {
                 cb.setStyle("");
                 cb.setTooltip(new Tooltip(imgResult.getImageName()));
@@ -548,17 +598,23 @@ public class ProjectConfusionMatrixDialog {
         progressBar.setVisible(true);
         progressBar.setProgress(0);
 
-        boolean splitMode = splitClassesCheckBox.isSelected();
+        boolean markerMode = splitClassesCheckBox.isSelected();
+        List<String> markers = new ArrayList<>(selectedClasses);
+        markers.remove(ClassDiscovery.NONE_CLASS);
         boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
         long startTime = System.currentTimeMillis();
 
         // Get number of parallel threads from QuPath preferences
         int numThreads = PathPrefs.numCommandThreadsProperty().get();
 
-        Task<ProjectAnalysisResult> task = new Task<>() {
+        Task<Map<String, ProjectAnalysisResult>> task = new Task<>() {
             @Override
-            protected ProjectAnalysisResult call() throws Exception {
+            protected Map<String, ProjectAnalysisResult> call() throws Exception {
                 List<ImageAnalysisResult> results = new ArrayList<>();
+                Map<String, List<ImageAnalysisResult>> perMarker = new LinkedHashMap<>();
+                for (String marker : markers) {
+                    perMarker.put(marker, new ArrayList<>());
+                }
                 int processed = 0;
                 int total = selectedEntries.size();
 
@@ -568,16 +624,22 @@ public class ProjectConfusionMatrixDialog {
                         @SuppressWarnings("unchecked")
                         ImageData<BufferedImage> imageData = (ImageData<BufferedImage>) entry.readImageData();
 
-                        if (imageData != null) {
-                            MultiClassAnalyzer analyzer = new MultiClassAnalyzer(selectedClasses, splitMode, useAllDetections);
-                            MultiClassConfusionMatrix matrix = analyzer.analyze(imageData);
-                            results.add(new ImageAnalysisResult(entry, matrix));
+                        if (imageData != null && markerMode) {
+                            var byMarker = MarkerAnalyzer.analyze(imageData, markers, useAllDetections);
+                            for (String marker : markers) {
+                                perMarker.get(marker).add(new ImageAnalysisResult(entry, byMarker.get(marker)));
+                            }
+                        } else if (imageData != null) {
+                            MultiClassAnalyzer analyzer = new MultiClassAnalyzer(selectedClasses, useAllDetections);
+                            results.add(new ImageAnalysisResult(entry, analyzer.analyze(imageData)));
                         } else {
                             results.add(new ImageAnalysisResult(entry, null));
+                            perMarker.values().forEach(list -> list.add(new ImageAnalysisResult(entry, null)));
                         }
                     } catch (Exception ex) {
                         logger.warn("Error analyzing {}: {}", entry.getImageName(), ex.getMessage());
                         results.add(new ImageAnalysisResult(entry, null));
+                        perMarker.values().forEach(list -> list.add(new ImageAnalysisResult(entry, null)));
                     }
 
                     processed++;
@@ -589,13 +651,36 @@ public class ProjectConfusionMatrixDialog {
                 }
 
                 long duration = System.currentTimeMillis() - startTime;
-                return ProjectAnalysisResult.aggregate(results, selectedClasses, duration);
+                Map<String, ProjectAnalysisResult> out = new LinkedHashMap<>();
+                if (markerMode) {
+                    for (String marker : markers) {
+                        out.put(marker, ProjectAnalysisResult.aggregate(perMarker.get(marker),
+                                List.of(MarkerAnalyzer.positive(marker), MarkerAnalyzer.negative(marker)), duration));
+                    }
+                } else {
+                    out.put("", ProjectAnalysisResult.aggregate(results, selectedClasses, duration));
+                }
+                return out;
             }
         };
 
         task.setOnSucceeded(e -> {
-            projectResult = task.getValue();
+            markerResults = task.getValue();
+            String previous = markerCombo.getValue();
+            markerCombo.getItems().setAll(markerMode ? markerResults.keySet() : List.of());
+            String key = !markerMode ? ""
+                    : markerResults.containsKey(previous) ? previous
+                    : markerResults.keySet().stream().findFirst().orElse(null);
+            markerCombo.setValue(markerMode ? key : null);
+            setMarkerControlsVisible(markerMode);
+            projectResult = key == null ? null : markerResults.get(key);
             progressBar.setVisible(false);
+            if (projectResult == null) {
+                statusLabel.setText("No markers to score");
+                drawNoDataMessage("Select at least one marker to analyze.");
+                updateMetrics();
+                return;
+            }
 
             // Clear stale bootstrap results
             bootstrapResult = null;
@@ -634,6 +719,48 @@ public class ProjectConfusionMatrixDialog {
     }
 
     /**
+     * @return true when Split classes is ticked and each marker is scored separately
+     */
+    private boolean isMarkerMode() {
+        return splitClassesCheckBox != null && splitClassesCheckBox.isSelected();
+    }
+
+    private void setMarkerControlsVisible(boolean visible) {
+        markerLabel.setVisible(visible);
+        markerLabel.setManaged(visible);
+        markerCombo.setVisible(visible);
+        markerCombo.setManaged(visible);
+    }
+
+    /**
+     * Shows the pooled and per-image results of the marker chosen in the Marker box.
+     */
+    private void showSelectedMarker() {
+        String marker = markerCombo.getValue();
+        if (marker == null || !markerResults.containsKey(marker)) {
+            return;
+        }
+        projectResult = markerResults.get(marker);
+        bootstrapResult = null;
+        updateOutlierDetection();
+        updateViewModeOptions();
+        updateImageCheckboxStyling();
+        updateDisplay();
+        if (bootstrapCheckBox != null && bootstrapCheckBox.isSelected()) {
+            runBootstrap();
+        }
+    }
+
+    /**
+     * @return each marker's pooled matrix, for the marker summary and the CSV export
+     */
+    private Map<String, MultiClassConfusionMatrix> pooledMarkerMatrices() {
+        Map<String, MultiClassConfusionMatrix> pooled = new LinkedHashMap<>();
+        markerResults.forEach((marker, result) -> pooled.put(marker, result.getAggregatedMatrix()));
+        return pooled;
+    }
+
+    /**
      * Runs bootstrap analysis on a background thread.
      */
     private void runBootstrap() {
@@ -656,12 +783,23 @@ public class ProjectConfusionMatrixDialog {
         int iterations = CMPreferences.getBootstrapIterations();
         double confidence = CMPreferences.getBootstrapConfidence();
         MultiClassConfusionMatrix matrixCopy = matrix;
+        List<int[][]> imageCounts = showAggregated && projectResult != null
+                ? projectResult.getPerImageCounts() : List.of();
+        List<String> pooledClasses = projectResult != null ? projectResult.getAllClasses() : List.of();
+        boolean wantImages = showAggregated && RESAMPLE_IMAGES.equals(resampleCombo.getValue());
+        boolean byImage = wantImages && imageCounts.size() >= 3;
+        String note = !wantImages ? ""
+                : !byImage ? String.format(Locale.ROOT,
+                        "; only %d images with data, so cells were resampled instead", imageCounts.size())
+                : imageCounts.size() < 10 ? String.format(Locale.ROOT,
+                        "; only %d images, so the interval is rough", imageCounts.size())
+                : "";
 
         Task<BootstrapResult> task = new Task<>() {
             @Override
             protected BootstrapResult call() {
                 BootstrapAnalyzer analyzer = new BootstrapAnalyzer(iterations, confidence);
-                return analyzer.analyze(matrixCopy);
+                return byImage ? analyzer.analyzeImages(pooledClasses, imageCounts) : analyzer.analyze(matrixCopy);
             }
         };
 
@@ -669,8 +807,9 @@ public class ProjectConfusionMatrixDialog {
             bootstrapResult = task.getValue();
             bootstrapCheckBox.setDisable(false);
             updateMetrics();
-            statusLabel.setText(String.format("Bootstrap complete: %d iterations, %.0f%% CI",
-                    iterations, confidence * 100));
+            statusLabel.setText(String.format(Locale.ROOT, "Bootstrap complete: %d iterations, %.0f%% CI, resampled %d %s%s",
+                    iterations, confidence * 100, bootstrapResult.getResampledUnits(),
+                    bootstrapResult.getResamplingUnit(), note));
 
             if (verboseLoggingCheckBox.isSelected()) {
                 printConsoleSummary();
@@ -713,9 +852,11 @@ public class ProjectConfusionMatrixDialog {
             OutlierDetector.detectOutliers(
                     projectResult.getImageResults(),
                     selectedOutlierMetrics,
-                    outlierMethod);
+                    outlierMethod,
+                    CMPreferences.getOutlierMinGap());
             updateImageCheckboxStyling();
             updatePerImageSummary();
+            updateMetrics();
         }
     }
 
@@ -949,6 +1090,7 @@ public class ProjectConfusionMatrixDialog {
      */
     private void updateMetrics() {
         metricsBox.getChildren().clear();
+        markerSummaryBox.getChildren().clear();
 
         MultiClassConfusionMatrix matrix = null;
         if (showAggregated && projectResult != null) {
@@ -964,10 +1106,26 @@ public class ProjectConfusionMatrixDialog {
             return;
         }
 
+        if (isMarkerMode() && showAggregated && !markerResults.isEmpty()) {
+            markerSummaryBox.getChildren().setAll(MarkerSummary.create(pooledMarkerMatrices()));
+        } else {
+            markerSummaryBox.getChildren().clear();
+        }
+
         String headerText = showAggregated ? "Aggregated Metrics" : "Image Metrics";
+        if (isMarkerMode()) {
+            headerText += ": " + markerCombo.getValue();
+        }
         Label header = new Label(headerText);
         header.setFont(Font.font("Arial", FontWeight.BOLD, 14));
         metricsBox.getChildren().add(header);
+        if (bootstrapResult != null) {
+            Label unit = new Label(String.format(Locale.ROOT, "Intervals: %.0f%%, resampled %d %s",
+                    bootstrapResult.getConfidenceLevel() * 100, bootstrapResult.getResampledUnits(),
+                    bootstrapResult.getResamplingUnit()));
+            unit.setStyle("-fx-text-fill: #666; -fx-font-size: 10px;");
+            metricsBox.getChildren().add(unit);
+        }
 
         // Primary recommended metrics (Metrics Reloaded)
         addMetricRowWithTooltip("Balanced Accuracy",
@@ -1263,6 +1421,53 @@ public class ProjectConfusionMatrixDialog {
         }
 
         perImageSummaryBox.getChildren().add(grid);
+
+        List<ImageAnalysisResult> flagged = projectResult.getImageResults().stream()
+                .filter(ImageAnalysisResult::isOutlier)
+                .toList();
+        if (!flagged.isEmpty()) {
+            Label outlierHeader = createBoldLabel("Flagged images");
+            VBox reasons = new VBox(4);
+            for (ImageAnalysisResult imgResult : flagged) {
+                for (String reason : imgResult.getOutlierReasons().values()) {
+                    Label l = new Label(imgResult.getImageName() + ": " + reason);
+                    l.setWrapText(true);
+                    l.setStyle("-fx-text-fill: #c00;");
+                    reasons.getChildren().add(l);
+                }
+            }
+            if (summaryGapSpinner == null) {
+                summaryGapSpinner = createGapSpinner();
+            }
+            Label where = new Label("Change the minimum gap here or under Outlier Detection on the left:");
+            where.setWrapText(true);
+            HBox gapRow = new HBox(8, new Label("Minimum gap below the mean:"), summaryGapSpinner);
+            gapRow.setAlignment(Pos.CENTER_LEFT);
+            perImageSummaryBox.getChildren().addAll(new Separator(), outlierHeader, reasons, where, gapRow);
+        }
+    }
+
+    /**
+     * Creates a spinner for the outlier minimum gap, bound to the saved preference.
+     * Changing it re-runs outlier detection.
+     *
+     * @return the spinner
+     */
+    private Spinner<Double> createGapSpinner() {
+        Spinner<Double> spinner = new Spinner<>(0.0, 1.0, CMPreferences.getOutlierMinGap(), 0.01);
+        spinner.setEditable(true);
+        spinner.setPrefWidth(90);
+        spinner.setTooltip(new Tooltip(
+                "An image is flagged only when it is at least this far below the mean of the\n" +
+                "images (in the metric's own units, e.g. 0.05 = 5 percentage points of accuracy),\n" +
+                "in addition to the statistical rule chosen above."));
+        var bound = CMPreferences.outlierMinGapProperty().asObject();
+        gapBindings.add(bound);
+        spinner.getValueFactory().valueProperty().bindBidirectional(bound);
+        if (gapBindings.size() == 1) {
+            CMPreferences.outlierMinGapProperty().addListener(new javafx.beans.value.WeakChangeListener<>(gapListener));
+        }
+        return spinner;
     }
 
     private void addMetricRow(String name, String value) {
@@ -1600,6 +1805,7 @@ public class ProjectConfusionMatrixDialog {
 
             for (String className : classDiscovery.getUnionClassList()) {
                 CheckBox cb = new CheckBox(truncateName(className, 25));
+                cb.setMnemonicParsing(false); // names may contain underscores
                 cb.setSelected(selectedClasses.contains(className));
                 cb.setTooltip(new Tooltip(className));
                 cb.setOnAction(e -> {
@@ -1670,7 +1876,10 @@ public class ProjectConfusionMatrixDialog {
 
         File file = fileChooser.showSaveDialog(stage);
         if (file != null) {
-            if (ProjectCSVExporter.exportToCSV(projectResult, file, projectName, true, bootstrapResult)) {
+            boolean exported = isMarkerMode()
+                    ? CSVExporter.exportMarkersToCSV(pooledMarkerMatrices(), file, projectName)
+                    : ProjectCSVExporter.exportToCSV(projectResult, file, projectName, true, bootstrapResult);
+            if (exported) {
                 statusLabel.setText("Exported to " + file.getName());
             } else {
                 showWarning("Failed to export CSV. Check log for details.");
@@ -1704,8 +1913,9 @@ public class ProjectConfusionMatrixDialog {
         // Bootstrap confidence intervals
         if (bootstrapResult != null) {
             sb.append("--- BOOTSTRAP CONFIDENCE INTERVALS ---\n");
-            sb.append(String.format("# %d iterations, %.0f%% CI\n",
-                    bootstrapResult.getNumIterations(), bootstrapResult.getConfidenceLevel() * 100));
+            sb.append(String.format(Locale.ROOT, "# %d iterations, %.0f%% CI, resampled %d %s\n",
+                    bootstrapResult.getNumIterations(), bootstrapResult.getConfidenceLevel() * 100,
+                    bootstrapResult.getResampledUnits(), bootstrapResult.getResamplingUnit()));
             sb.append(String.format("%-20s %10s %12s %10s\n", "Metric", "Median", "CI", "Std Error"));
             for (String metricKey : BootstrapAnalyzer.ALL_METRICS) {
                 if (bootstrapResult.hasMetric(metricKey)) {

@@ -8,8 +8,9 @@ You mark a sample of cells with their correct class, using point annotations or 
 
 - an N x N confusion matrix (rows: your classes, columns: the classifier's). Click a square to select those cells in the viewer.
 - per-class precision, recall and F1, and overall accuracy, balanced accuracy, Cohen's kappa, the Matthews correlation coefficient (MCC) and macro averages;
-- optional bootstrap 95% confidence intervals for the overall metrics;
-- for a project, the summed matrix, each image's own matrix, and a flag on images whose accuracy or F1 is well below the others;
+- optional bootstrap 95% confidence intervals for the overall metrics, resampling whole images or cells in a project;
+- for a project, the summed matrix, each image's own matrix, and a flag on images whose accuracy or F1 is well below the others, with the reason;
+- with **Split classes** ticked, each part of a composite class (such as FoxP3 in `Macrophage: FoxP3`) scored as its own positive/negative marker;
 - for OpenCV object classifiers that report class probabilities, log-loss, Brier score, ROC and precision-recall areas and calibration tables ([Probability metrics](docs/PROBABILITY_METRICS.md)).
 
 Every result can be exported to CSV.
@@ -36,20 +37,21 @@ Annotation classes must use the same names as the classifier's classes. By defau
 | Overall accuracy | Correct cells / labeled cells. |
 | Cohen's kappa | Agreement corrected for chance (Cohen 1960). The tooltip's bands are from Landis and Koch (1977). |
 | MCC | The multi-class form of the Matthews correlation coefficient (Gorodkin 2004). |
-| Confidence intervals | Percentile bootstrap (Efron 1979): labeled cells resampled with replacement, 1000 times by default, fixed random seed, 95% level. Overall metrics only; per-class values have no interval. |
+| Confidence intervals | Percentile bootstrap (Efron 1979), 1000 resamples by default, fixed random seed, 95% level. A project resamples whole images by default: each resample draws the images with replacement and sums their matrices, so the interval includes how much images differ (Field and Welsh 2007). It needs at least 3 images and is rough below 10. **Resample: Cells**, and the single-image window, draw labeled cells as if independent. Overall metrics only; per-class values have no interval. |
 | Project result | The per-image matrices are summed and the metrics computed once on the sum. |
-| Image outliers | Per-image accuracy and macro metrics (accuracy and F1 by default). An image is flagged when its value is more than 1.5, 2 (default) or 3 standard deviations below the project mean, or below Q1 - 1.5 x IQR. Needs at least 3 images. |
+| Image outliers | Per-image accuracy and macro metrics (accuracy and F1 by default). An image is flagged when its value is more than 1.5, 2 (default) or 3 standard deviations below the mean of the images, or below Q1 - 1.5 x IQR, **and** at least the minimum gap below the mean (0.05 by default). Needs at least 3 images. |
+| Markers (**Split classes**) | Each selected component is scored on every labeled cell as positive or negative, giving one 2 x 2 matrix per marker; a component missing from a class counts as negative. A ground-truth `Macrophage` on a cell predicted `Macrophage: FoxP3` is a FoxP3 false positive. |
 
 The choice of metrics follows Metrics Reloaded (Maier-Hein et al. 2024).
 
 ## Before you trust the numbers
 
 - Cells used to train the classifier inflate every metric. Score it on cells it was not trained on.
-- Cells are treated as independent. In a project, cells from all images are resampled together, so the intervals do not include image-to-image variation. Look at the per-image results as well.
-- Outlier flags are relative: they compare each image with the spread of the others; when every image scores about the same, an image can be flagged for a very small difference.
+- With **Resample: Cells**, cells are treated as independent and the interval leaves out image-to-image variation. Keep the default, **Images**, for a project result.
+- Each outlier flag states the image's value, how far it is below the mean, the range of the images and the rule. Change the minimum gap under **Outlier Detection**, or next to the flags in the **Per-Image Summary**.
 - The single-image window warns when a class has fewer than 30 labeled cells, or the largest class is more than twice the smallest. Overall accuracy then mostly reflects the large classes; use balanced accuracy, MCC or the per-class values.
 - **Analyze Project...** reads saved data, so save each image first.
-- With **Split classes** ticked, a composite class such as `Macrophage: FoxP3` is counted under one of its components that is selected, not both. Select only one level (cell types, or markers) when you use it.
+- With **Split classes** ticked, a marker that is not part of a ground-truth class counts as negative. Annotate marker status on every ground-truth cell, or the misses count as false positives.
 
 ## Getting started
 
@@ -78,6 +80,7 @@ Requires QuPath 0.7.0 or later.
 2. Mark ground truth: click inside cells with the Points tool and set each points annotation's class, or draw areas and set their class.
 3. Open `Extensions > Confusion Matrix > Analyze Confusion Matrix`. The window *Confusion Matrix - Multi-Class Analysis* opens, and the status line reports the number of classes and labeled cells.
 4. Untick classes on the left to leave them out. Click a square of the matrix to select its cells in the viewer.
+   With **Split classes** ticked, the list holds markers; pick the marker to show in **Marker** above the matrix. The **Markers** table under the matrix lists every marker.
 5. The bottom bar holds **Split classes**, **All Detections**, **Verbose** (extra log output), **Bootstrap CIs**, **Refresh**, **Export CSV...** and **Close**.
 
 </details>
@@ -88,8 +91,9 @@ Requires QuPath 0.7.0 or later.
 1. Prepare and save every image as above.
 2. Open `Extensions > Confusion Matrix > Analyze Project...`. The window *Project Confusion Matrix Analysis* opens.
 3. On the left, choose the images, the outlier method, the metrics to flag outliers on, and the classes.
-4. **View Mode** switches between the summed matrix and one image's matrix. The **Per-Image Summary** lists each image's accuracy, macro F1 and number of labeled cells.
-5. Click a square to select its cells in the image that is open; right-click it to see how many cells each image contributed.
+4. **View Mode** switches between the summed matrix and one image's matrix; with **Split classes** ticked, **Marker** picks the marker. The **Per-Image Summary** lists each image's accuracy, macro F1 and number of labeled cells, and explains each flagged image.
+5. **Bootstrap CIs** with **Resample** set to **Images** (default) or **Cells** adds intervals to the summed result.
+6. Click a square to select its cells in the image that is open; right-click it to see how many cells each image contributed.
 
 </details>
 
@@ -98,7 +102,9 @@ Requires QuPath 0.7.0 or later.
 
 **Export CSV...** writes the confusion matrix (rows = ground truth, columns = prediction), the per-class metrics including specificity, the overall metrics, and a data summary. The project export adds a per-image summary and each image's confusion matrix.
 
-With **Bootstrap CIs** ticked, a bootstrap section is added with the columns `Metric, Value, Bootstrap Median, Lower CI, Upper CI, Std Error`. `Value` is the measured metric, the number the window shows; `Std Error` is the standard deviation of the bootstrap values.
+With **Bootstrap CIs** ticked, a bootstrap section is added with the columns `Metric, Value, Bootstrap Median, Lower CI, Upper CI, Std Error`, and a header line naming what was resampled (cells or images) and how many. `Value` is the measured metric, the number the window shows; `Std Error` is the standard deviation of the bootstrap values.
+
+With **Split classes** ticked, the export has one row per marker: `Marker, TP, FN, FP, TN, Sensitivity, Specificity, Precision, F1, Accuracy`, with NaN where a value is undefined. A project export gives each marker's summed counts.
 
 </details>
 
@@ -121,6 +127,7 @@ The jar is written to `build/libs/`.
 - Landis JR, Koch GG (1977). The measurement of observer agreement for categorical data. *Biometrics* 33:159-174. [doi:10.2307/2529310](https://doi.org/10.2307/2529310)
 - Gorodkin J (2004). Comparing two K-category assignments by a K-category correlation coefficient. *Computational Biology and Chemistry* 28:367-374. [doi:10.1016/j.compbiolchem.2004.09.006](https://doi.org/10.1016/j.compbiolchem.2004.09.006)
 - Efron B (1979). Bootstrap methods: another look at the jackknife. *Annals of Statistics* 7:1-26. [doi:10.1214/aos/1176344552](https://doi.org/10.1214/aos/1176344552)
+- Field CA, Welsh AH (2007). Bootstrapping clustered data. *Journal of the Royal Statistical Society Series B* 69:369-390. [doi:10.1111/j.1467-9868.2007.00593.x](https://doi.org/10.1111/j.1467-9868.2007.00593.x)
 - Maier-Hein L, et al. (2024). Metrics reloaded: recommendations for image analysis validation. *Nature Methods* 21:195-212. [doi:10.1038/s41592-023-02151-z](https://doi.org/10.1038/s41592-023-02151-z)
 
 To cite this extension, give the repository URL and the version you used, and cite QuPath (Bankhead et al. 2017).
