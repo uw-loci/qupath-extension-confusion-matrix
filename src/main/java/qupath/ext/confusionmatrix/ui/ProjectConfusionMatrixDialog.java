@@ -37,7 +37,7 @@ import qupath.ext.confusionmatrix.core.OutlierDetector;
 import qupath.ext.confusionmatrix.core.ProjectClassDiscovery;
 import qupath.ext.confusionmatrix.export.CSVExporter;
 import qupath.ext.confusionmatrix.export.ProjectCSVExporter;
-import qupath.ext.confusionmatrix.preferences.CMPreferences;
+import qupath.ext.confusionmatrix.preferences.ConfusionMatrixPreferences;
 import qupath.lib.gui.QuPathGUI;
 import qupath.lib.gui.prefs.PathPrefs;
 import qupath.lib.gui.viewer.QuPathViewer;
@@ -414,14 +414,14 @@ public class ProjectConfusionMatrixDialog {
         splitClassesCheckBox.setOnAction(e -> runInitialDiscovery());
 
         allDetectionsCheckBox = new CheckBox("All Detections");
-        allDetectionsCheckBox.setSelected(CMPreferences.isApplyToAllDetections());
+        allDetectionsCheckBox.setSelected(ConfusionMatrixPreferences.isApplyToAllDetections());
         allDetectionsCheckBox.setTooltip(new Tooltip(
                 "Apply to all Detections?\n" +
                 "All types of detections will be counted, not just\n" +
                 "'Cell Objects' which consist of both nuclear and\n" +
                 "cell boundary ROIs."));
         allDetectionsCheckBox.setOnAction(e -> {
-            CMPreferences.setApplyToAllDetections(allDetectionsCheckBox.isSelected());
+            ConfusionMatrixPreferences.setApplyToAllDetections(allDetectionsCheckBox.isSelected());
             runInitialDiscovery();
         });
 
@@ -806,8 +806,8 @@ public class ProjectConfusionMatrixDialog {
         statusLabel.setText("Computing bootstrap CIs...");
         bootstrapCheckBox.setDisable(true);
 
-        int iterations = CMPreferences.getBootstrapIterations();
-        double confidence = CMPreferences.getBootstrapConfidence();
+        int iterations = ConfusionMatrixPreferences.getBootstrapIterations();
+        double confidence = ConfusionMatrixPreferences.getBootstrapConfidence();
         MultiClassConfusionMatrix matrixCopy = matrix;
         List<int[][]> imageCounts = showAggregated && projectResult != null
                 ? projectResult.getPerImageCounts() : List.of();
@@ -879,7 +879,7 @@ public class ProjectConfusionMatrixDialog {
                     projectResult.getImageResults(),
                     selectedOutlierMetrics,
                     outlierMethod,
-                    CMPreferences.getOutlierMinGap());
+                    ConfusionMatrixPreferences.getOutlierMinGap());
             updateImageCheckboxStyling();
             updatePerImageSummary();
             updateMetrics();
@@ -1480,18 +1480,18 @@ public class ProjectConfusionMatrixDialog {
      * @return the spinner
      */
     private Spinner<Double> createGapSpinner() {
-        Spinner<Double> spinner = new Spinner<>(0.0, 1.0, CMPreferences.getOutlierMinGap(), 0.01);
+        Spinner<Double> spinner = new Spinner<>(0.0, 1.0, ConfusionMatrixPreferences.getOutlierMinGap(), 0.01);
         spinner.setEditable(true);
         spinner.setPrefWidth(90);
         spinner.setTooltip(new Tooltip(
                 "An image is flagged only when it is at least this far below the mean of the\n" +
                 "images (in the metric's own units, e.g. 0.05 = 5 percentage points of accuracy),\n" +
                 "in addition to the statistical rule chosen above."));
-        var bound = CMPreferences.outlierMinGapProperty().asObject();
+        var bound = ConfusionMatrixPreferences.outlierMinGapProperty().asObject();
         gapBindings.add(bound);
         spinner.getValueFactory().valueProperty().bindBidirectional(bound);
         if (gapBindings.size() == 1) {
-            CMPreferences.outlierMinGapProperty().addListener(new javafx.beans.value.WeakChangeListener<>(gapListener));
+            ConfusionMatrixPreferences.outlierMinGapProperty().addListener(new javafx.beans.value.WeakChangeListener<>(gapListener));
         }
         return spinner;
     }

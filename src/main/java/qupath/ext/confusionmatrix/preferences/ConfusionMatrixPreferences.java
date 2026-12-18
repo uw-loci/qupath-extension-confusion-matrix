@@ -15,9 +15,9 @@ import qupath.lib.gui.prefs.PathPrefs;
  * @author Michael Nelson
  * @author Kristin Gallik
  */
-public class CMPreferences {
+public class ConfusionMatrixPreferences {
 
-    private static final Logger logger = LoggerFactory.getLogger(CMPreferences.class);
+    private static final Logger logger = LoggerFactory.getLogger(ConfusionMatrixPreferences.class);
 
     // Preference key prefix for namespace isolation
     private static final String PREFIX = "confusionmatrix.";
@@ -44,7 +44,7 @@ public class CMPreferences {
     private static DoubleProperty bootstrapConfidenceProperty;
     private static DoubleProperty outlierMinGapProperty;
 
-    private CMPreferences() {
+    private ConfusionMatrixPreferences() {
         // Utility class - prevent instantiation
     }
 

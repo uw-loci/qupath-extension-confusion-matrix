@@ -28,7 +28,7 @@ import qupath.ext.confusionmatrix.core.BootstrapResult;
 import qupath.ext.confusionmatrix.core.ClassDiscovery;
 import qupath.ext.confusionmatrix.core.MultiClassConfusionMatrix;
 import qupath.ext.confusionmatrix.export.CSVExporter;
-import qupath.ext.confusionmatrix.preferences.CMPreferences;
+import qupath.ext.confusionmatrix.preferences.ConfusionMatrixPreferences;
 import qupath.ext.confusionmatrix.probability.ProbabilityTabBuilder;
 import qupath.lib.gui.QuPathGUI;
 import qupath.lib.gui.viewer.QuPathViewer;
@@ -199,8 +199,8 @@ public class ConfusionMatrixDialog {
         Rectangle2D screenBounds = Screen.getPrimary().getVisualBounds();
         double maxWidth = screenBounds.getWidth() * 0.9;
         double maxHeight = screenBounds.getHeight() * 0.9;
-        double dialogWidth = Math.min(CMPreferences.getDialogWidth(), maxWidth);
-        double dialogHeight = Math.min(CMPreferences.getDialogHeight(), maxHeight);
+        double dialogWidth = Math.min(ConfusionMatrixPreferences.getDialogWidth(), maxWidth);
+        double dialogHeight = Math.min(ConfusionMatrixPreferences.getDialogHeight(), maxHeight);
 
         Scene scene = new Scene(tabPane, dialogWidth, dialogHeight);
         stage.setScene(scene);
@@ -208,8 +208,8 @@ public class ConfusionMatrixDialog {
         stage.setMaxHeight(screenBounds.getHeight());
 
         stage.setOnCloseRequest(e -> {
-            CMPreferences.setDialogWidth(stage.getWidth());
-            CMPreferences.setDialogHeight(stage.getHeight());
+            ConfusionMatrixPreferences.setDialogWidth(stage.getWidth());
+            ConfusionMatrixPreferences.setDialogHeight(stage.getHeight());
         });
 
         stage.show();
@@ -304,7 +304,7 @@ public class ConfusionMatrixDialog {
 
         // Apply to all detections checkbox
         allDetectionsCheckBox = new CheckBox("All Detections");
-        allDetectionsCheckBox.setSelected(CMPreferences.isApplyToAllDetections());
+        allDetectionsCheckBox.setSelected(ConfusionMatrixPreferences.isApplyToAllDetections());
         allDetectionsCheckBox.setTooltip(new Tooltip(
                 "Apply to all Detections?\n" +
                 "All types of detections will be counted, not just\n" +
@@ -312,7 +312,7 @@ public class ConfusionMatrixDialog {
                 "cell boundary ROIs."));
         allDetectionsCheckBox.setOnAction(e -> {
             // Save preference
-            CMPreferences.setApplyToAllDetections(allDetectionsCheckBox.isSelected());
+            ConfusionMatrixPreferences.setApplyToAllDetections(allDetectionsCheckBox.isSelected());
             // Re-discover classes with new detection setting and refresh
             discoverThenAnalyze(true);
         });
@@ -785,8 +785,8 @@ public class ConfusionMatrixDialog {
         statusLabel.setText("Computing bootstrap CIs...");
         bootstrapCheckBox.setDisable(true);
 
-        int iterations = CMPreferences.getBootstrapIterations();
-        double confidence = CMPreferences.getBootstrapConfidence();
+        int iterations = ConfusionMatrixPreferences.getBootstrapIterations();
+        double confidence = ConfusionMatrixPreferences.getBootstrapConfidence();
         MultiClassConfusionMatrix matrixCopy = currentMatrix;
 
         javafx.concurrent.Task<BootstrapResult> task = new javafx.concurrent.Task<>() {

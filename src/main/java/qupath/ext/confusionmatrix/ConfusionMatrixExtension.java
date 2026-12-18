@@ -6,7 +6,7 @@ import javafx.scene.control.MenuItem;
 import javafx.scene.control.SeparatorMenuItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import qupath.ext.confusionmatrix.preferences.CMPreferences;
+import qupath.ext.confusionmatrix.preferences.ConfusionMatrixPreferences;
 import qupath.ext.confusionmatrix.ui.ConfusionMatrixDialog;
 import qupath.ext.confusionmatrix.ui.ProjectConfusionMatrixDialog;
 import qupath.lib.common.Version;
@@ -68,7 +68,7 @@ public class ConfusionMatrixExtension implements QuPathExtension, GitHubProject 
         logger.info("Installing extension: {}", EXTENSION_NAME);
 
         // Register persistent preferences
-        CMPreferences.installPreferences();
+        ConfusionMatrixPreferences.installPreferences();
 
         // Build menu on FX thread
         Platform.runLater(() -> addMenuItems(qupath));
