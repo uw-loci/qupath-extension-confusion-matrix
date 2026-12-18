@@ -108,8 +108,8 @@ public class ConfusionMatrixDialog {
     private long analysisStartTime;
     private long lastAnalysisDuration;
 
-    /** Counts background jobs, so a result overtaken by a newer job is dropped. */
-    private int jobGeneration;
+    /** A result overtaken by a newer job is dropped. */
+    private final BackgroundJob.Generation jobs = new BackgroundJob.Generation();
 
     /**
      * Shows the confusion matrix dialog for the current image.
@@ -618,28 +618,14 @@ public class ConfusionMatrixDialog {
      * @param <T> the result type
      */
     private <T> void runJob(String what, java.util.concurrent.Callable<T> work, java.util.function.Consumer<T> done) {
-        int generation = ++jobGeneration;
-        Thread thread = new Thread(() -> {
-            T result;
-            try {
-                result = work.call();
-            } catch (Throwable t) {
-                logger.error("{} failed: {}", what, t.getMessage(), t);
-                Platform.runLater(() -> {
-                    if (generation == jobGeneration) {
-                        statusLabel.setText(what + " failed: " + t.getMessage());
-                    }
-                });
-                return;
+        String threadName = "confusion-matrix-" + what.toLowerCase(Locale.ROOT).replace(' ', '-');
+        BackgroundJob.startWithResult(threadName, logger, jobs, work, (outcome, result) -> {
+            if (outcome.isOk()) {
+                done.accept(result);
+            } else {
+                statusLabel.setText(what + " failed: " + outcome.reason());
             }
-            Platform.runLater(() -> {
-                if (generation == jobGeneration) {
-                    done.accept(result);
-                }
-            });
-        }, "confusion-matrix-" + what.toLowerCase(Locale.ROOT).replace(' ', '-'));
-        thread.setDaemon(true);
-        thread.start();
+        });
     }
 
     /**
@@ -671,7 +657,7 @@ public class ConfusionMatrixDialog {
      */
     private void runAnalysis() {
         if (selectedClasses.isEmpty()) {
-            jobGeneration++;
+            jobs.next();
             currentMatrix = null;
             drawNoDataMessage();
             updateMetrics();

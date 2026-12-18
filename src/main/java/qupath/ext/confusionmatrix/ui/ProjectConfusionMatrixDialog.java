@@ -119,6 +119,9 @@ public class ProjectConfusionMatrixDialog {
     // Re-runs detection after the saved gap has changed; held here so the weak listener lives with the window
     private final javafx.beans.value.ChangeListener<Number> gapListener = (obs, oldValue, newValue) -> updateOutlierDetection();
     private Label statusLabel;
+
+    /** One counter for discovery and analysis: a result overtaken by a newer run is dropped. */
+    private final BackgroundJob.Generation jobs = new BackgroundJob.Generation();
     private Stage breakdownStage;
     private Label breakdownHeader;
     private TextArea breakdownText;
@@ -262,6 +265,8 @@ public class ProjectConfusionMatrixDialog {
         stage.setScene(scene);
         stage.setMaxWidth(screenBounds.getWidth());
         stage.setMaxHeight(screenBounds.getHeight());
+        // Results that arrive after the window closed are dropped
+        stage.setOnHidden(e -> jobs.next());
         stage.show();
 
         logger.info("Project Confusion Matrix dialog opened for project with {} images",
@@ -543,16 +548,17 @@ public class ProjectConfusionMatrixDialog {
         boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
 
         Map<String, ImageData<BufferedImage>> openImages = openImages();
-        Task<ProjectClassDiscovery> task = new Task<>() {
-            @Override
-            protected ProjectClassDiscovery call() throws Exception {
-                return ProjectClassDiscovery.discover(project, entries, splitMode, useAllDetections,
+        java.util.concurrent.Callable<ProjectClassDiscovery> work =
+                () -> ProjectClassDiscovery.discover(project, entries, splitMode, useAllDetections,
                         progress -> Platform.runLater(() -> progressBar.setProgress(progress)), openImages);
-            }
-        };
 
-        task.setOnSucceeded(e -> {
-            classDiscovery = task.getValue();
+        BackgroundJob.startWithResult("confusion-matrix-project-discovery", logger, jobs, work, (outcome, value) -> {
+            if (!outcome.isOk()) {
+                progressBar.setVisible(false);
+                statusLabel.setText("Class discovery failed");
+                return;
+            }
+            classDiscovery = value;
             progressBar.setVisible(false);
 
             if (classDiscovery != null && classDiscovery.hasMatchingClasses()) {
@@ -564,14 +570,6 @@ public class ProjectConfusionMatrixDialog {
                 drawNoDataMessage("No classes found in both cells and annotations across any image.");
             }
         });
-
-        task.setOnFailed(e -> {
-            progressBar.setVisible(false);
-            statusLabel.setText("Class discovery failed");
-            logger.error("Class discovery failed", task.getException());
-        });
-
-        new Thread(task).start();
     }
 
     /**
@@ -630,9 +628,8 @@ public class ProjectConfusionMatrixDialog {
         // Get number of parallel threads from QuPath preferences
         int numThreads = PathPrefs.numCommandThreadsProperty().get();
 
-        Task<Map<String, ProjectAnalysisResult>> task = new Task<>() {
-            @Override
-            protected Map<String, ProjectAnalysisResult> call() throws Exception {
+        java.util.concurrent.Callable<Map<String, ProjectAnalysisResult>> work = () -> {
+            {
                 List<ImageAnalysisResult> results = new ArrayList<>();
                 Map<String, List<ImageAnalysisResult>> perMarker = new LinkedHashMap<>();
                 for (String marker : markers) {
@@ -690,8 +687,13 @@ public class ProjectConfusionMatrixDialog {
             }
         };
 
-        task.setOnSucceeded(e -> {
-            markerResults = task.getValue();
+        BackgroundJob.startWithResult("confusion-matrix-project-analysis", logger, jobs, work, (outcome, value) -> {
+            if (!outcome.isOk()) {
+                progressBar.setVisible(false);
+                statusLabel.setText("Analysis failed");
+                return;
+            }
+            markerResults = value;
             String previous = markerCombo.getValue();
             markerCombo.getItems().setAll(markerMode ? markerResults.keySet() : List.of());
             String key = !markerMode ? ""
@@ -734,14 +736,6 @@ public class ProjectConfusionMatrixDialog {
                 printConsoleSummary();
             }
         });
-
-        task.setOnFailed(e -> {
-            progressBar.setVisible(false);
-            statusLabel.setText("Analysis failed");
-            logger.error("Project analysis failed", task.getException());
-        });
-
-        new Thread(task).start();
     }
 
     /**

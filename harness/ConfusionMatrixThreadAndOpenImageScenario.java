@@ -47,7 +47,8 @@ import qupath.lib.roi.interfaces.ROI;
  * classes; the result is read back from the status line each time.
  *
  * <p>Part B, project: the image that is open in the viewer is scored from the viewer's data.
- * A cell is added to the open image without saving; the project window must count it.
+ * A cell is added to the open image without saving; the project window must count it, and the
+ * threads that read the project must be daemon threads, so they cannot keep QuPath alive.
  *
  * <p>args: outputDir (created; a small project is written under it)
  */
@@ -56,6 +57,9 @@ public final class ConfusionMatrixThreadAndOpenImageScenario {
     private static int failures = 0;
 
     private static final List<String> FX_CALLS = Collections.synchronizedList(new ArrayList<>());
+
+    /** Names of non-daemon threads seen running the extension's discovery or analysis code. */
+    private static final java.util.Set<String> NON_DAEMON = Collections.synchronizedSet(new java.util.TreeSet<>());
 
     private static void check(boolean condition, String what) {
         System.out.println((condition ? "[PASS] " : "[FAIL] ") + what);
@@ -70,6 +74,14 @@ public final class ConfusionMatrixThreadAndOpenImageScenario {
     private static ROI recording(ROI roi) {
         return (ROI) Proxy.newProxyInstance(ROI.class.getClassLoader(), new Class<?>[] {ROI.class},
                 (proxy, method, methodArgs) -> {
+                    if (!Platform.isFxApplicationThread() && !Thread.currentThread().isDaemon()) {
+                        for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+                            if (frame.getClassName().startsWith("qupath.ext.confusionmatrix.")) {
+                                NON_DAEMON.add(Thread.currentThread().getName());
+                                break;
+                            }
+                        }
+                    }
                     if (Platform.isFxApplicationThread()) {
                         for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
                             String c = frame.getClassName();
@@ -175,9 +187,13 @@ public final class ConfusionMatrixThreadAndOpenImageScenario {
         onFx(() -> {
             qupath.setProject(project);
             qupath.getViewer().setImageData(live);
+            // Recording ground-truth annotations, so the threads that score this image are seen
+            live.getHierarchy().clearAll();
+            fill(live.getHierarchy(), true);
             live.getHierarchy().addObject(cell(140, 20, "Tumor"));
             return null;
         });
+        NON_DAEMON.clear();
         check(entry.readHierarchy().getCellObjects().size() == 5 && live.getHierarchy().getCellObjects().size() == 6,
                 "project image: 5 cells saved, 6 in the viewer (one unsaved)");
         onFx(() -> {
@@ -200,6 +216,8 @@ public final class ConfusionMatrixThreadAndOpenImageScenario {
             String status = onFx(() -> status(projectTitle));
             check(done && status.contains("6 cells"),
                     "project: the open image is scored with its unsaved cell (status: " + status + ")");
+            check(NON_DAEMON.isEmpty(), "project: discovery and analysis run on daemon threads"
+                    + (NON_DAEMON.isEmpty() ? "" : " (non-daemon: " + NON_DAEMON + ")"));
             onFx(() -> {
                 stage(projectTitle).close();
                 return null;
