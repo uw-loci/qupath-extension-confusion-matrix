@@ -94,6 +94,28 @@ public class ProjectClassDiscovery {
                                                   boolean splitClassifications,
                                                   boolean useAllDetections,
                                                   Consumer<Double> progressCallback) {
+        return discover(project, entries, splitClassifications, useAllDetections, progressCallback, Map.of());
+    }
+
+    /**
+     * Discovers classes across images in a project, reading an image that is open in a viewer
+     * from the viewer.
+     *
+     * @param project the QuPath project
+     * @param entries the image entries to analyze
+     * @param splitClassifications whether to split composite classifications
+     * @param useAllDetections if true, all detection objects will be analyzed, not just cell objects
+     * @param progressCallback optional callback for progress updates (0.0 to 1.0)
+     * @param openImages image data of the entries open in a viewer, by entry ID; these are used
+     *                   in place of the saved data, so unsaved changes count
+     * @return the discovery result, or null if no entries provided
+     */
+    public static ProjectClassDiscovery discover(Project<?> project,
+                                                  List<ProjectImageEntry<?>> entries,
+                                                  boolean splitClassifications,
+                                                  boolean useAllDetections,
+                                                  Consumer<Double> progressCallback,
+                                                  Map<String, ImageData<BufferedImage>> openImages) {
         if (entries == null || entries.isEmpty()) {
             logger.warn("No image entries provided for class discovery");
             return null;
@@ -113,8 +135,10 @@ public class ProjectClassDiscovery {
         for (ProjectImageEntry<?> entry : entries) {
             try {
                 // Load image data (only hierarchy, no pixel data needed)
+                ImageData<BufferedImage> open = openImages.get(entry.getID());
                 @SuppressWarnings("unchecked")
-                ImageData<BufferedImage> imageData = (ImageData<BufferedImage>) entry.readImageData();
+                ImageData<BufferedImage> imageData = open != null ? open
+                        : (ImageData<BufferedImage>) entry.readImageData();
 
                 if (imageData != null) {
                     ClassDiscovery cd = ClassDiscovery.discover(imageData, splitClassifications, useAllDetections);

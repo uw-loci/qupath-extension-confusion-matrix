@@ -542,11 +542,12 @@ public class ProjectConfusionMatrixDialog {
         boolean splitMode = splitClassesCheckBox.isSelected();
         boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
 
+        Map<String, ImageData<BufferedImage>> openImages = openImages();
         Task<ProjectClassDiscovery> task = new Task<>() {
             @Override
             protected ProjectClassDiscovery call() throws Exception {
                 return ProjectClassDiscovery.discover(project, entries, splitMode, useAllDetections,
-                        progress -> Platform.runLater(() -> progressBar.setProgress(progress)));
+                        progress -> Platform.runLater(() -> progressBar.setProgress(progress)), openImages);
             }
         };
 
@@ -574,10 +575,32 @@ public class ProjectConfusionMatrixDialog {
     }
 
     /**
+     * The project images that are open in a viewer. Call on the JavaFX thread.
+     *
+     * @return the viewer's image data by entry ID
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Map<String, ImageData<BufferedImage>> openImages() {
+        Map<String, ImageData<BufferedImage>> open = new HashMap<>();
+        for (var viewer : qupath.getAllViewers()) {
+            ImageData<BufferedImage> imageData = viewer.getImageData();
+            if (imageData == null) {
+                continue;
+            }
+            ProjectImageEntry<?> entry = ((Project) project).getEntry(imageData);
+            if (entry != null) {
+                open.putIfAbsent(entry.getID(), imageData);
+            }
+        }
+        return open;
+    }
+
+    /**
      * Runs the analysis on selected images.
      */
     private void runAnalysis() {
         List<ProjectImageEntry<?>> selectedEntries = getSelectedEntries();
+        Map<String, ImageData<BufferedImage>> openImages = openImages();
         if (selectedEntries.isEmpty()) {
             statusLabel.setText("No images selected");
             projectResult = null;
@@ -621,8 +644,11 @@ public class ProjectConfusionMatrixDialog {
                 // Images are analyzed one at a time
                 for (ProjectImageEntry<?> entry : selectedEntries) {
                     try {
+                        // An image open in a viewer is scored from the viewer, unsaved changes included
+                        ImageData<BufferedImage> open = openImages.get(entry.getID());
                         @SuppressWarnings("unchecked")
-                        ImageData<BufferedImage> imageData = (ImageData<BufferedImage>) entry.readImageData();
+                        ImageData<BufferedImage> imageData = open != null ? open
+                                : (ImageData<BufferedImage>) entry.readImageData();
 
                         if (imageData != null && markerMode) {
                             var byMarker = MarkerAnalyzer.analyze(imageData, markers, useAllDetections);

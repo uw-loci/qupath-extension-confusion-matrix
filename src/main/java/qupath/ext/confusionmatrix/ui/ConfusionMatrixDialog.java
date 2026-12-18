@@ -108,6 +108,9 @@ public class ConfusionMatrixDialog {
     private long analysisStartTime;
     private long lastAnalysisDuration;
 
+    /** Counts background jobs, so a result overtaken by a newer job is dropped. */
+    private int jobGeneration;
+
     /**
      * Shows the confusion matrix dialog for the current image.
      *
@@ -126,8 +129,6 @@ public class ConfusionMatrixDialog {
     private ConfusionMatrixDialog(QuPathGUI qupath, ImageData<BufferedImage> imageData) {
         this.qupath = qupath;
         this.imageData = imageData;
-        // Split off, All Detections from the saved preference; the checkboxes and Refresh re-run discovery
-        this.classDiscovery = ClassDiscovery.discover(imageData, false, CMPreferences.isApplyToAllDetections());
     }
 
     private void show() {
@@ -182,15 +183,9 @@ public class ConfusionMatrixDialog {
         VBox bottomBox = createBottomBar(stage);
         classificationContent.setBottom(bottomBox);
 
-        // Initialize with all matching classes selected
-        if (classDiscovery != null && classDiscovery.hasMatchingClasses()) {
-            selectedClasses = new ArrayList<>(classDiscovery.getMatchingClassList());
-            runAnalysis();
-        } else {
-            drawNoDataMessage();
-        }
-
-        updateWarnings();
+        // Discover the classes in the background, then analyze with all matching classes selected
+        drawNoDataMessage();
+        discoverThenAnalyze(true);
 
         // Wrap in TabPane with classification tab and probability tab
         Tab classificationTab = new Tab("Classification Metrics", classificationContent);
@@ -304,12 +299,7 @@ public class ConfusionMatrixDialog {
         splitClassesCheckBox.setOnAction(e -> {
             // Re-discover classes with new split setting and refresh
             // Reset selected classes since names will change
-            boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
-            classDiscovery = ClassDiscovery.discover(imageData, splitClassesCheckBox.isSelected(), useAllDetections);
-            selectedClasses = new ArrayList<>(classDiscovery.getMatchingClassList());
-            rebuildClassSelection();
-            updateWarnings();
-            runAnalysis();
+            discoverThenAnalyze(true);
         });
 
         // Apply to all detections checkbox
@@ -324,12 +314,7 @@ public class ConfusionMatrixDialog {
             // Save preference
             CMPreferences.setApplyToAllDetections(allDetectionsCheckBox.isSelected());
             // Re-discover classes with new detection setting and refresh
-            boolean splitClasses = splitClassesCheckBox != null && splitClassesCheckBox.isSelected();
-            classDiscovery = ClassDiscovery.discover(imageData, splitClasses, allDetectionsCheckBox.isSelected());
-            selectedClasses = new ArrayList<>(classDiscovery.getMatchingClassList());
-            rebuildClassSelection();
-            updateWarnings();
-            runAnalysis();
+            discoverThenAnalyze(true);
         });
 
         // Verbose logging checkbox
@@ -359,13 +344,7 @@ public class ConfusionMatrixDialog {
 
         // Refresh button
         Button refreshButton = new Button("Refresh");
-        refreshButton.setOnAction(e -> {
-            boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
-            classDiscovery = ClassDiscovery.discover(imageData, splitClassesCheckBox.isSelected(), useAllDetections);
-            rebuildClassSelection();
-            updateWarnings();
-            runAnalysis();
-        });
+        refreshButton.setOnAction(e -> discoverThenAnalyze(false));
 
         // Export button
         Button exportButton = new Button("Export CSV...");
@@ -630,10 +609,69 @@ public class ConfusionMatrixDialog {
     }
 
     /**
-     * Runs the analysis and updates the display.
+     * Runs work on a daemon thread and hands its result to the JavaFX thread, unless a newer
+     * job was started in the meantime.
+     *
+     * @param what name of the work for the log and the status line
+     * @param work the work; must not touch the scene graph
+     * @param done receives the result on the JavaFX thread
+     * @param <T> the result type
+     */
+    private <T> void runJob(String what, java.util.concurrent.Callable<T> work, java.util.function.Consumer<T> done) {
+        int generation = ++jobGeneration;
+        Thread thread = new Thread(() -> {
+            T result;
+            try {
+                result = work.call();
+            } catch (Throwable t) {
+                logger.error("{} failed: {}", what, t.getMessage(), t);
+                Platform.runLater(() -> {
+                    if (generation == jobGeneration) {
+                        statusLabel.setText(what + " failed: " + t.getMessage());
+                    }
+                });
+                return;
+            }
+            Platform.runLater(() -> {
+                if (generation == jobGeneration) {
+                    done.accept(result);
+                }
+            });
+        }, "confusion-matrix-" + what.toLowerCase(Locale.ROOT).replace(' ', '-'));
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /**
+     * Discovers the classes of the image in the background for the current Split classes and
+     * All Detections choices, then rebuilds the class list and runs the analysis.
+     *
+     * @param resetSelection true to select every matching class, false to keep the selection
+     */
+    private void discoverThenAnalyze(boolean resetSelection) {
+        boolean split = splitClassesCheckBox != null && splitClassesCheckBox.isSelected();
+        boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
+        statusLabel.setText("Discovering classes...");
+        runJob("Class discovery", () -> ClassDiscovery.discover(imageData, split, useAllDetections), discovery -> {
+            classDiscovery = discovery;
+            if (resetSelection) {
+                selectedClasses = new ArrayList<>(discovery.getMatchingClassList());
+            }
+            rebuildClassSelection();
+            updateWarnings();
+            runAnalysis();
+        });
+    }
+
+    /** What one analysis produced: per-marker matrices in marker mode, otherwise one matrix. */
+    private record AnalysisOutput(Map<String, MultiClassConfusionMatrix> markerMatrices, MultiClassConfusionMatrix matrix) {}
+
+    /**
+     * Runs the analysis in the background and updates the display when it returns.
      */
     private void runAnalysis() {
         if (selectedClasses.isEmpty()) {
+            jobGeneration++;
             currentMatrix = null;
             drawNoDataMessage();
             updateMetrics();
@@ -646,10 +684,27 @@ public class ConfusionMatrixDialog {
         statusLabel.setText("Analyzing...");
 
         boolean useAllDetections = allDetectionsCheckBox != null && allDetectionsCheckBox.isSelected();
-        if (isMarkerMode()) {
-            List<String> markers = new ArrayList<>(selectedClasses);
-            markers.remove(ClassDiscovery.NONE_CLASS);
-            markerMatrices = MarkerAnalyzer.analyze(imageData, markers, useAllDetections);
+        boolean markerMode = isMarkerMode();
+        List<String> classes = new ArrayList<>(selectedClasses);
+        runJob("Analysis", () -> {
+            if (markerMode) {
+                List<String> markers = new ArrayList<>(classes);
+                markers.remove(ClassDiscovery.NONE_CLASS);
+                return new AnalysisOutput(MarkerAnalyzer.analyze(imageData, markers, useAllDetections), null);
+            }
+            return new AnalysisOutput(null, new MultiClassAnalyzer(classes, useAllDetections).analyze(imageData));
+        }, output -> showAnalysis(output, markerMode));
+    }
+
+    /**
+     * Shows the result of an analysis.
+     *
+     * @param output what the analysis produced
+     * @param markerMode whether it scored markers separately
+     */
+    private void showAnalysis(AnalysisOutput output, boolean markerMode) {
+        if (markerMode) {
+            markerMatrices = output.markerMatrices();
             String previous = markerCombo.getValue();
             markerCombo.getItems().setAll(markerMatrices.keySet());
             markerCombo.setValue(markerMatrices.containsKey(previous) ? previous
@@ -657,10 +712,10 @@ public class ConfusionMatrixDialog {
             currentMatrix = markerCombo.getValue() == null ? null : markerMatrices.get(markerCombo.getValue());
         } else {
             markerMatrices = new LinkedHashMap<>();
-            currentMatrix = new MultiClassAnalyzer(selectedClasses, useAllDetections).analyze(imageData);
+            currentMatrix = output.matrix();
         }
-        markerRow.setVisible(isMarkerMode());
-        markerRow.setManaged(isMarkerMode());
+        markerRow.setVisible(markerMode);
+        markerRow.setManaged(markerMode);
 
         // Calculate duration
         lastAnalysisDuration = System.currentTimeMillis() - analysisStartTime;
@@ -673,7 +728,7 @@ public class ConfusionMatrixDialog {
             statusLabel.setText("No labeled data found for selected classes");
         } else {
             drawMatrix();
-            statusLabel.setText(isMarkerMode()
+            statusLabel.setText(markerMode
                     ? String.format("Analysis complete: %d markers, %d labeled cells (%d ms)",
                             markerMatrices.size(), currentMatrix.getTotalLabeled(), lastAnalysisDuration)
                     : String.format("Analysis complete: %d classes, %d labeled cells (%d ms)",
